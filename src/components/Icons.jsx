@@ -10,8 +10,9 @@ import bell from '../assets/icons/bell.svg.svg';
 import plus from '../assets/icons/plus.svg.svg';
 import logout from '../assets/icons/logout.svg.svg';
 import admin from '../assets/icons/admin.svg.svg';
+import contact from '../assets/icons/contact.svg';
 
-const ICONS = { dashboard, browse, tasks, wallet, bell, plus, logout, admin };
+const ICONS = { dashboard, browse, tasks, wallet, bell, plus, logout, admin, contact };
 
 export default function Icon({ name, className = '' }) {
   const url = `url("${ICONS[name]}")`;

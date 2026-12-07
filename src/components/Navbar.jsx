@@ -53,6 +53,11 @@ export default function Navbar() {
               <Icon name="admin" className="h-4 w-4" /><span className="sr-only lg:not-sr-only">Admin</span>
             </NavLink>
           )}
+          {(!user || user.role === 'user') && (
+            <NavLink to="/contact" aria-label="Contact" className={({ isActive }) => `inline-flex items-center gap-2 rounded-xl px-2.5 py-2 text-sm font-semibold no-underline transition hover:bg-white/10 ${isActive ? 'bg-white/15 text-white' : 'text-white/75 hover:text-white'}`}>
+              <Icon name="contact" className="h-4 w-4" /><span className="sr-only lg:not-sr-only">Contact</span>
+            </NavLink>
+          )}
           {user && (
             <NavLink
               to="/notifications"

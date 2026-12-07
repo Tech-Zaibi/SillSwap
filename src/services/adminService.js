@@ -1,7 +1,7 @@
 import { User } from '../domain/models/User.js';
 import { UnauthorizedError, NotFoundError, ValidationError } from '../domain/errors.js';
 import { STATUS } from '../domain/taskStatus.js';
-import { usersCol, tasksCol, transactionsCol } from './storage.js';
+import { usersCol, tasksCol, transactionsCol, queriesCol } from './storage.js';
 import { notify } from './notificationService.js';
 
 function requireAdmin(adminId) {
@@ -19,6 +19,7 @@ export async function getStats(adminId) {
     openTasks: tasks.filter((t) => t.status === STATUS.OPEN).length,
     activeTasks: tasks.filter((t) => [STATUS.ASSIGNED, STATUS.IN_PROGRESS, STATUS.SUBMITTED].includes(t.status)).length,
     disputes: tasks.filter((t) => t.status === STATUS.DISPUTED).length,
+    openQueries: queriesCol.all().filter((query) => query.status === 'Open').length,
     tokensInEscrow: usersCol.all().reduce((s, u) => s + (u.locked || 0), 0),
     tokensTotal: usersCol.all().reduce((s, u) => s + (u.available || 0) + (u.locked || 0), 0),
   };

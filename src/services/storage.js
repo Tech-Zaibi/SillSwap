@@ -39,3 +39,4 @@ export const tasksCol = collection('tasks');
 export const transactionsCol = collection('transactions');
 export const notificationsCol = collection('notifications');
 export const reviewsCol = collection('reviews');
+export const queriesCol = collection('queries');
