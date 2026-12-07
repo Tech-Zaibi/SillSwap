@@ -35,7 +35,11 @@ describe('pages render with demo data', () => {
     expect(await renderAt('/')).toContain('Get help with your skills');
     expect(await renderAt('/login')).toContain('Log in');
     expect(await renderAt('/register')).toContain('Create your account');
+    expect(await renderAt('/contact')).toContain('Contact / Query');
     expect(await renderAt('/nope')).toContain('Page not found');
+    await renderAt('/', async (el) => {
+      expect(el.querySelector('.nav-links a[href="/contact"]')).not.toBeNull();
+    });
   });
 
   it('redirects guests to login', async () => {
@@ -54,6 +58,8 @@ describe('pages render with demo data', () => {
         expect(el.querySelector('.hero h1')?.textContent).toContain('Get help with your skills');
         expect(el.querySelector('.hero a.btn')?.getAttribute('href')).toBe(account.dashboard);
         expect(el.querySelector(`.nav-links a[href="${account.dashboard}"]`)).not.toBeNull();
+        if (account.userId === 'u_ali') expect(el.querySelector('.nav-links a[href="/contact"]')).not.toBeNull();
+        else expect(el.querySelector('.nav-links a[href="/contact"]')).toBeNull();
       });
       logout();
     }
@@ -124,6 +130,7 @@ describe('pages render with demo data', () => {
   it('admin pages', async () => {
     await loginAs('u_admin');
     expect(await renderAt('/admin')).toContain('Admin panel');
+    expect(await renderAt('/admin?tab=queries')).toContain('No queries yet');
     expect(await renderAt('/dashboard')).toContain('Admin panel'); // redirected
   });
 });

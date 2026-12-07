@@ -1,5 +1,5 @@
 // Row of tabs. tabs = ['Overview', 'Users', ...], active = the selected one.
-export default function Tabs({ tabs, active, onChange }) {
+export default function Tabs({ tabs, active, onChange, badges = {} }) {
   return (
     <div role="tablist" className="mb-0 flex gap-1 overflow-x-auto border-b border-[#dde2ea]">
       {tabs.map((t, index) => (
@@ -17,6 +17,11 @@ export default function Tabs({ tabs, active, onChange }) {
           }`}
         >
           {t}
+          {typeof badges[t] === 'number' && (
+            <span className="rounded-full bg-[#fff1cc] px-2 py-0.5 text-xs font-bold text-[#7a5300]">
+              {badges[t]}
+            </span>
+          )}
         </button>
       ))}
     </div>

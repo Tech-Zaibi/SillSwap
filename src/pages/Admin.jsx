@@ -1,9 +1,10 @@
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import { useLoad } from '../hooks/useLoad.js';
 import * as admin from '../services/adminService.js';
+import * as queryService from '../services/queryService.js';
 import { resolveDispute } from '../services/escrowService.js';
 import { listUsers } from '../services/authService.js';
 import { TX_LABELS } from '../domain/constants.js';
@@ -17,10 +18,22 @@ import TokenChip from '../components/ui/TokenChip.jsx';
 import { LoadingState, ErrorState, EmptyState } from '../components/ui/StateMessage.jsx';
 import ConfirmDialog from '../components/ui/ConfirmDialog.jsx';
 
-const TABS = ['Overview', 'Users', 'Transactions', 'Tasks', 'Disputes'];
+const TABS = ['Overview', 'Users', 'Transactions', 'Tasks', 'Disputes', 'Queries'];
 
 export default function Admin() {
-  const [tab, setTab] = useState('Overview');
+  const { user, tick } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [tab, setTab] = useState(() => TABS.find((item) => item.toLowerCase() === searchParams.get('tab')) || 'Overview');
+  const { data: openQueryCount } = useLoad(() => queryService.getOpenQueryCount(), [user.id, tick]);
+
+  useEffect(() => {
+    setTab(TABS.find((item) => item.toLowerCase() === searchParams.get('tab')) || 'Overview');
+  }, [searchParams]);
+
+  function changeTab(nextTab) {
+    setTab(nextTab);
+    setSearchParams({ tab: nextTab.toLowerCase() });
+  }
 
   return (
     <div className="min-h-[75vh] bg-[#f4f7f8]">
@@ -48,15 +61,16 @@ export default function Admin() {
         </div>
 
         <div className="mb-7 rounded-2xl border border-[#e1e8e9] bg-white p-2 shadow-[0_8px_30px_rgba(25,35,59,0.04)]">
-          <Tabs tabs={TABS} active={tab} onChange={setTab} />
+          <Tabs tabs={TABS} active={tab} onChange={changeTab} badges={{ Queries: openQueryCount }} />
         </div>
 
         <div key={tab} className="page-content-enter">
-          {tab === 'Overview' && <Overview onNavigate={setTab} />}
+          {tab === 'Overview' && <Overview onNavigate={changeTab} />}
           {tab === 'Users' && <Users />}
           {tab === 'Tasks' && <AllTasks />}
           {tab === 'Disputes' && <Disputes />}
           {tab === 'Transactions' && <Transactions />}
+          {tab === 'Queries' && <Queries />}
         </div>
       </div>
     </div>
@@ -76,6 +90,7 @@ function Overview({ onNavigate }) {
     { label: 'Open tasks', value: data.openTasks, detail: 'Ready for a match', icon: 'tasks', tone: 'blue' },
     { label: 'Active tasks', value: data.activeTasks, detail: 'Currently in progress', icon: 'activity', tone: 'gold' },
     { label: 'Open disputes', value: data.disputes, detail: 'Require your attention', icon: 'alert', tone: 'rose' },
+    { label: 'Open queries', value: data.openQueries, detail: 'Awaiting your review', icon: 'message', tone: 'gold' },
   ];
 
   return (
@@ -116,7 +131,7 @@ function Overview({ onNavigate }) {
         </div>
       </section>
 
-      <section aria-label="Marketplace statistics" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <section aria-label="Marketplace statistics" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         {metrics.map((metric) => <MetricCard key={metric.label} {...metric} />)}
       </section>
 
@@ -153,6 +168,14 @@ function Overview({ onNavigate }) {
               count={data.openTasks}
               tone="blue"
               onClick={() => onNavigate('Tasks')}
+            />
+            <AttentionItem
+              icon="message"
+              title="Review open queries"
+              detail={`${data.openQueries} quer${data.openQueries === 1 ? 'y' : 'ies'} waiting for a response`}
+              count={data.openQueries}
+              tone={data.openQueries ? 'gold' : 'teal'}
+              onClick={() => onNavigate('Queries')}
             />
           </div>
         </section>
@@ -515,6 +538,93 @@ function Transactions() {
   );
 }
 
+function Queries() {
+  const { user, refresh } = useAuth();
+  const toast = useToast();
+  const [filter, setFilter] = useState('All');
+  const [busyId, setBusyId] = useState(null);
+  const { data, loading, error, reload } = useLoad(() => queryService.listQueries(), [user.id]);
+
+  if (loading && !data) return <LoadingState />;
+  if (error) return <ErrorState error={error} />;
+
+  async function toggleStatus(query) {
+    setBusyId(query.id);
+    try {
+      if (query.status === 'Open') await queryService.markQueryResolved(query.id);
+      else await queryService.reopenQuery(query.id);
+      toast(query.status === 'Open' ? 'Query marked as resolved.' : 'Query reopened.', 'success');
+      await refresh();
+      reload();
+    } catch (err) {
+      toast(errorMessage(err), 'error');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  const visibleQueries = [...data]
+    .filter((query) => filter === 'All' || query.status === filter)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  return (
+    <section className="overflow-hidden rounded-2xl border border-[#e1e8e9] bg-white shadow-[0_8px_30px_rgba(25,35,59,0.04)]">
+      <PanelHeading
+        eyebrow="Marketplace support"
+        title="Contact queries"
+        description="Review messages sent by members and guests."
+        count={`${data.length} total`}
+      >
+        <label className="flex w-full items-center gap-2 text-sm font-semibold text-[#667085] sm:w-auto">
+          <span>Filter</span>
+          <select
+            aria-label="Filter queries"
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+            className="rounded-xl border border-[#dce5e7] bg-[#fbfcfc] px-3 py-2.5 text-sm text-[#25324a] outline-none focus:border-[#0e8a7d] focus:ring-4 focus:ring-[#0e8a7d]/10"
+          >
+            <option>All</option>
+            <option>Open</option>
+            <option>Resolved</option>
+          </select>
+        </label>
+      </PanelHeading>
+      {data.length === 0 ? (
+        <div className="p-5"><EmptyState title="No queries yet">Messages from members and guests will appear here.</EmptyState></div>
+      ) : visibleQueries.length === 0 ? (
+        <div className="p-5"><EmptyState title="No queries match this filter">Choose another status to see more messages.</EmptyState></div>
+      ) : (
+        <TableCard>
+          <thead>
+            <tr><Th>Name</Th><Th>Email</Th><Th>Problem</Th><Th>Date</Th><Th>Status</Th><Th>Action</Th></tr>
+          </thead>
+          <tbody>
+            {visibleQueries.map((query) => (
+              <tr key={query.id} className="transition hover:bg-[#f8faf9]">
+                <Td><span className="block min-w-[120px] font-semibold text-[#25324a]">{query.name}</span></Td>
+                <Td><a className="whitespace-nowrap text-[#0a6b61] underline underline-offset-2" href={`mailto:${query.email}`}>{query.email}</a></Td>
+                <Td><p className="mb-0 min-w-[220px] max-w-[420px] whitespace-pre-wrap break-words text-sm leading-6 text-[#475467]">{query.problem}</p></Td>
+                <Td><span className="whitespace-nowrap text-sm text-[#667085]">{formatDate(query.createdAt)}</span></Td>
+                <Td><Pill tone={query.status === 'Open' ? 'gold' : 'green'}>{query.status}</Pill></Td>
+                <Td>
+                  <Btn
+                    size="sm"
+                    className="whitespace-nowrap rounded-lg"
+                    disabled={busyId === query.id}
+                    onClick={() => toggleStatus(query)}
+                  >
+                    {busyId === query.id ? 'Saving...' : query.status === 'Open' ? 'Mark resolved' : 'Reopen'}
+                  </Btn>
+                </Td>
+              </tr>
+            ))}
+          </tbody>
+        </TableCard>
+      )}
+    </section>
+  );
+}
+
 function PanelHeading({ eyebrow, title, description, count, children }) {
   return (
     <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#edf1f2] px-5 py-5 sm:px-6">
@@ -562,6 +672,7 @@ function AdminIcon({ name, className = '' }) {
   const paths = {
     users: <><path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="10" cy="7" r="4" /><path d="M20 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" /></>,
     tasks: <><rect x="4" y="4" width="16" height="17" rx="2" /><path d="M8 9h8M8 13h8M8 17h5M9 4V2m6 2V2" /></>,
+    message: <><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z" /><path d="M8 12h8m-8-4h5" /></>,
     activity: <><path d="M3 12h4l3-8 4 16 3-8h4" /></>,
     alert: <><path d="m10.3 3.9-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3.1l-8-14a2 2 0 0 0-3.4 0Z" /><path d="M12 9v4m0 4h.01" /></>,
     shield: <><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z" /><path d="m9 12 2 2 4-4" /></>,
