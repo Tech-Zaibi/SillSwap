@@ -2,7 +2,7 @@
 
 SkillSwap is a skill-based micro-freelancing platform. Members earn **Skill Tokens** by completing tasks and spend them to hire other members. Tokens are held in **escrow** until the requester approves the submitted work.
 
-> **Project status:** This repository contains the complete frontend and a browser-based mock backend. There is no server yet; demo data and workflow changes are stored in the browser's `localStorage`.
+> **Project status:** SkillSwap has a React frontend and an Express API backed by SQLite or PostgreSQL. The API owns authentication, task workflows, escrow accounting, reviews, notifications, and uploaded files.
 
 ## Features
 
@@ -10,15 +10,16 @@ SkillSwap is a skill-based micro-freelancing platform. Members earn **Skill Toke
 
 - Register, sign in, update a profile, and browse member profiles.
 - Browse and filter open tasks, post tasks, and apply to tasks.
+- Define acceptance criteria and an estimated effort for each task.
 - Manage posted tasks, applications, active work, and task history.
 - Start work, submit files or links, request revisions, approve delivery, or raise a dispute.
 - View available and escrowed tokens, transaction history, and notifications.
-- Rate completed work and leave reviews.
+- Leave reciprocal reviews after completed work and view community reliability signals.
 
 ### Administrators
 
 - View marketplace statistics and manage users.
-- Review tasks, disputes, and transactions.
+- Review tasks, disputes, overdue-review escalations, and transactions.
 - Resolve disputes by releasing the escrowed tokens to the provider or refunding the requester.
 
 ### Interface
@@ -29,9 +30,10 @@ SkillSwap is a skill-based micro-freelancing platform. Members earn **Skill Toke
 ## Tech stack
 
 - React 18 and React Router 6
+- Express 5 API with JWT authentication and bcrypt password hashing
+- SQLite by default, with PostgreSQL support through `DATABASE_URL`
 - Vite 5
 - Tailwind CSS 4 with the Vite plugin
-- Browser `localStorage` mock services
 - Vitest and jsdom for automated tests
 
 ## Run locally
@@ -44,6 +46,9 @@ npm run dev
 ```
 
 Vite prints the local development URL, usually <http://localhost:5173>.
+The development server starts the API on <http://localhost:3001> as well.
+
+The API uses SQLite at `server/data/skillswap.db` by default. Set `DATABASE_URL` to use PostgreSQL. Other optional settings include `JWT_SECRET`, `PORT`, `CLIENT_ORIGIN`, `STUDENT_ONLY`, `ALLOWED_STUDENT_DOMAINS`, and `UPLOADS_DIR`. Production deployments must configure a strong `JWT_SECRET`.
 
 Other useful commands:
 
@@ -55,26 +60,27 @@ npm run preview # Preview the production build locally
 
 ## Demo accounts
 
-Demo accounts are seeded automatically on the first visit:
+Demo accounts are seeded automatically when the server starts with an empty database:
 
 | Role | Email | Password |
 |---|---|---|
 | Member | `ali@demo.com`, `sara@demo.com`, `hamza@demo.com`, `ayesha@demo.com`, `bilal@demo.com`, `zara@demo.com` | `password123` |
 | Admin | `admin@skillswap.com` | `admin123` |
 
-Use the **Switch user** menu in the navbar to move between demo accounts. To reset demo data, clear this site's local storage in your browser's developer tools and reload. SkillSwap stores its data under keys prefixed with `skillswap:`.
+Use the **Switch user** menu in the navbar to move between demo accounts. Demo login is disabled in production.
 
-**Security note:** These credentials and the frontend's password encoding are for demonstration only. They are not suitable for real accounts or production use.
+**Security note:** These seeded credentials are for local demonstration only. Change or disable them before deploying a non-demo environment.
 
 ## Try the task and escrow workflow
 
 1. Sign in as Ali and open **Build a Figma prototype for a food delivery app**.
-2. Accept Zara's application. The task reward moves from Ali's available balance into escrow.
+2. The task reward was reserved from Ali's balance when it was posted. Accept Zara's application.
 3. Switch to Zara, open the task, start work, and submit the result.
 4. Switch back to Ali, review the submission, approve it, and leave a review. The escrowed tokens are released to Zara.
-5. Switch to the admin account to review marketplace users, tasks, disputes, and transactions.
+5. If the requester does not review within 24 hours, they receive a reminder and another 24-hour grace period. Unresolved work is escalated to administrators with escrow still locked.
+6. Switch to the admin account to review marketplace users, tasks, disputes, review escalations, and transactions.
 
-An eligible task can also be disputed and resolved from the administrator interface.
+Either participant can dispute work while it is in progress or submitted, with optional evidence links. The other participant has 48 hours to respond. Administrators decide whether escrow is released or refunded.
 
 ## Project structure
 
@@ -86,16 +92,7 @@ src/
     taskStatus.js     Valid task-state transitions
     errors.js         Domain and validation errors
     constants.js      Categories and workflow limits
-  services/           Browser-backed mock backend
-    storage.js        localStorage wrapper and collections
-    authService.js    Registration, login, and profiles
-    taskService.js    Task creation, browsing, filtering, and applications
-    escrowService.js  Task lifecycle and escrow operations
-    tokenService.js   Wallet totals and transaction history
-    reviewService.js  Ratings and reviews
-    notificationService.js
-    adminService.js   Administrator data and actions
-    seed.js           Initial demo accounts and tasks
+  services/           Frontend API clients
   context/            Authentication and toast state
   hooks/              Shared React hooks
   components/         Reusable interface components
@@ -103,16 +100,26 @@ src/
   pages/              Landing, member, and administrator screens
   utils/              Validation, formatting, and helper functions
   tests/              Unit and page-rendering tests
+server/
+  db/                 SQLite/PostgreSQL schemas, migrations, and demo seed data
+  repositories/       Database access
+  services/           Server-side business rules and workflows
+  routes/             Express API endpoints
+  tests/              API and integration tests
 ```
 
-Tailwind's theme and application-level animations are defined in `src/index.css`. The interface is composed with Tailwind utilities; business logic remains in the domain and service layers.
+Tailwind's theme and application-level animations are defined in `src/index.css`. The frontend calls the Express API; server-side services and database transactions enforce business rules.
 
 ## Design and workflow rules
 
 - New accounts receive **10 Skill Tokens**.
-- Task rewards are locked only after the requester accepts an application.
+- Task rewards are reserved when the task is posted and adjusted atomically if its reward changes.
+- A selected provider must start within **24 hours** or the task is cancelled and escrow refunded.
+- Requesters have **24 hours** to review submitted work, then receive a reminder and a further **24-hour grace period**. Administrators decide the outcome after escalation; funds are not released automatically.
+- Either participant may dispute work in progress or submitted work. The other party has **48 hours** to provide a response and optional evidence link.
+- Both participants may leave one review after a task is completed.
 - Requesters can ask for up to **2 revision rounds** before raising a dispute.
-- Cancelling an assigned task refunds its escrow to the requester.
+- Cancelling a task with reserved escrow refunds the requester.
 - Administrators settle disputes by releasing the escrow or refunding the requester.
 - Tokens are virtual and have no cash value.
 
@@ -127,15 +134,3 @@ Tailwind's theme and application-level animations are defined in `src/index.css`
 | Modular design | Pages call service modules; services own data access and domain operations |
 | Error handling | Domain errors, field validation, toast notifications, and `ErrorBoundary` |
 | Testing | Wallet, task-state, escrow-flow, and page-rendering tests in `src/tests/` |
-
-## Replacing the mock backend
-
-The current services read and write data in each browser's local storage. This lets one browser demonstrate the workflow, but it does not provide shared accounts, server-side authorization, or data shared between devices.
-
-When adding a backend:
-
-1. Keep the service layer as the boundary between the UI and data access.
-2. Replace local storage operations in `src/services/` with requests to the API.
-3. Preserve service contracts where practical, updating callers only where asynchronous API behavior requires it.
-4. Implement server-side authentication and authorization, input validation, durable storage, and atomic escrow/transaction operations.
-5. Store real passwords using a secure password-hashing algorithm such as Argon2id or bcrypt; never rely on the demo frontend's encoding.

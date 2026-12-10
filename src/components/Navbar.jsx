@@ -14,8 +14,22 @@ export default function Navbar() {
   const [demoUsers, setDemoUsers] = useState([]);
 
   // Re-count unread notifications when the page or data changes.
-  useEffect(() => { setUnread(user ? unreadCount(user.id) : 0); }, [user, tick, location.pathname]);
-  useEffect(() => { listUsers().then(setDemoUsers); }, [tick]);
+  useEffect(() => {
+    let active = true;
+    if (!user) {
+      setUnread(0);
+      return () => { active = false; };
+    }
+    unreadCount(user.id)
+      .then((count) => { if (active) setUnread(count); })
+      .catch(() => { if (active) setUnread(0); });
+    return () => { active = false; };
+  }, [user, tick, location.pathname]);
+
+  useEffect(() => {
+    if (!user) return;
+    listUsers().then(setDemoUsers).catch(() => setDemoUsers([]));
+  }, [user?.id, tick]);
 
   async function switchTo(id) {
     if (!id) return;

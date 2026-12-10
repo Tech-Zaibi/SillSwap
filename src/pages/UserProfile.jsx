@@ -27,12 +27,16 @@ export default function UserProfile() {
         <div className="px-5 pb-6 sm:px-8 sm:pb-8">
           <div className="-mt-10 mb-4 flex flex-wrap items-end justify-between gap-4 sm:-mt-12">
             <Avatar user={person} size={96} />
-            <span className="rounded-full bg-[#e6f5f1] px-3 py-1 text-xs font-bold uppercase tracking-wide text-[#0a6b61]">SkillSwap member</span>
+            <span className="rounded-full bg-[#e6f5f1] px-3 py-1 text-xs font-bold uppercase tracking-wide text-[#0a6b61]">
+              {person.university ? `${person.university} student` : 'Verified student'}
+            </span>
           </div>
           <div className="flex flex-wrap items-start justify-between gap-5">
             <div className="min-w-0 flex-1">
               <h1 className="mb-1 font-['Bricolage_Grotesque'] text-3xl font-bold tracking-tight text-[#19233b]">{person.name}</h1>
-              <p className="mb-4 text-sm text-[#7b8494]">Member since {formatDate(person.createdAt)}</p>
+              <p className="mb-4 text-sm text-[#7b8494]">
+                {[person.department, person.university].filter(Boolean).join(' · ') || 'Student member'} · Member since {formatDate(person.createdAt)}
+              </p>
               {person.bio && <p className="mb-4 max-w-3xl whitespace-pre-wrap leading-7 text-[#475467]">{person.bio}</p>}
               {person.skills.length > 0 && (
                 <div className="flex flex-wrap gap-2">

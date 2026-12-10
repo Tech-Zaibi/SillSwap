@@ -1,24 +1,45 @@
-import { notificationsCol, newId, now } from './storage.js';
+import { apiRequest, getToken } from './apiClient.js';
 
-// Internal helper used by other services.
-export function notify(userId, text, link = '/notifications') {
-  const list = notificationsCol.all();
-  list.unshift({ id: newId('n'), userId, text, link, read: false, createdAt: now() });
-  notificationsCol.save(list);
+export async function listNotifications(_userId) {
+  const res = await apiRequest('/notifications');
+  return res.notifications;
 }
 
-export async function listNotifications(userId) {
-  return notificationsCol.all().filter((n) => n.userId === userId);
-}
-
-export function unreadCount(userId) {
-  return notificationsCol.all().filter((n) => n.userId === userId && !n.read).length;
+export async function unreadCount(_userId) {
+  const res = await apiRequest('/notifications/unread-count');
+  return res.count;
 }
 
 export async function markRead(id) {
-  notificationsCol.save(notificationsCol.all().map((n) => (n.id === id ? { ...n, read: true } : n)));
+  await apiRequest(`/notifications/${encodeURIComponent(id)}/read`, { method: 'PATCH' });
 }
 
-export async function markAllRead(userId) {
-  notificationsCol.save(notificationsCol.all().map((n) => (n.userId === userId ? { ...n, read: true } : n)));
+export async function markAllRead(_userId) {
+  await apiRequest('/notifications/read-all', { method: 'POST' });
+}
+
+export function subscribeNotifications(handlers) {
+  if (typeof EventSource === 'undefined') return () => {};
+  const token = getToken();
+  if (!token) return () => {};
+
+  const onNotification = typeof handlers === 'function' ? handlers : handlers?.onNotification;
+  const onTaskMessage = typeof handlers === 'object' ? handlers?.onTaskMessage : undefined;
+
+  const source = new EventSource(`/api/notifications/stream?token=${encodeURIComponent(token)}`);
+  source.addEventListener('notification', (event) => {
+    try {
+      onNotification?.(JSON.parse(event.data));
+    } catch {
+      /* ignore malformed SSE payload */
+    }
+  });
+  source.addEventListener('task_message', (event) => {
+    try {
+      onTaskMessage?.(JSON.parse(event.data));
+    } catch {
+      /* ignore malformed SSE payload */
+    }
+  });
+  return () => source.close();
 }

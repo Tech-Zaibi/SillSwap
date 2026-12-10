@@ -12,10 +12,19 @@ import Icon from '../components/Icons.jsx';
 const CONTROL_BASE = 'w-full rounded-xl border bg-[#fbfcfc] px-3.5 py-2.5 text-sm text-[#25324a] outline-none transition placeholder:text-[#98a2b3] focus:border-[#0e8a7d] focus:ring-4 focus:ring-[#0e8a7d]/10';
 
 export default function NewTask() {
-  const { user } = useAuth();
+  const { user, refresh } = useAuth();
   const navigate = useNavigate();
   const toast = useToast();
-  const [form, setForm] = useState({ title: '', description: '', category: '', deliverables: '', reward: '', deadline: '' });
+  const [form, setForm] = useState({
+    title: '',
+    description: '',
+    category: '',
+    deliverables: '',
+    acceptanceCriteria: '',
+    estimatedHours: '',
+    reward: '',
+    deadline: '',
+  });
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
   const set = (key) => (event) => setForm((current) => ({ ...current, [key]: event.target.value }));
@@ -29,6 +38,7 @@ export default function NewTask() {
     setErrors({});
     try {
       const task = await createTask(user.id, form);
+      await refresh();
       toast('Task posted.', 'success');
       navigate(`/tasks/${task.id}`);
     } catch (err) {
@@ -97,8 +107,15 @@ export default function NewTask() {
             <textarea id="deliverables" className={`${cls('deliverables')} min-h-28 resize-y leading-6`} value={form.deliverables} onChange={set('deliverables')} placeholder="Describe the finished work..." aria-invalid={Boolean(errors.deliverables)} />
           </Field>
 
+          <Field label="Acceptance criteria" id="acceptanceCriteria" error={errors.acceptanceCriteria} hint="State what must be true for you to approve the submission.">
+            <textarea id="acceptanceCriteria" className={`${cls('acceptanceCriteria')} min-h-24 resize-y leading-6`} value={form.acceptanceCriteria} onChange={set('acceptanceCriteria')} placeholder="e.g. Works on mobile, includes source files, and passes the listed test cases." aria-invalid={Boolean(errors.acceptanceCriteria)} />
+          </Field>
+
           <div className="grid gap-1 sm:grid-cols-2 sm:gap-4">
-            <Field label="Reward in Skill Tokens" id="reward" error={errors.reward} hint={`You can spend ${user.wallet.available} tokens right now.`}>
+            <Field label="Estimated effort (hours)" id="estimatedHours" error={errors.estimatedHours}>
+              <input id="estimatedHours" type="number" min="1" max="160" className={cls('estimatedHours')} value={form.estimatedHours} onChange={set('estimatedHours')} placeholder="8" aria-invalid={Boolean(errors.estimatedHours)} />
+            </Field>
+            <Field label="Reward in Skill Tokens" id="reward" error={errors.reward} hint={`Posting reserves tokens immediately. ${user.wallet.available} available.`}>
               <input id="reward" type="number" min="1" max="100" className={cls('reward')} value={form.reward} onChange={set('reward')} placeholder="10" aria-invalid={Boolean(errors.reward)} />
             </Field>
             <Field label="Deadline" id="deadline" error={errors.deadline}>
@@ -111,12 +128,12 @@ export default function NewTask() {
               <span className="grid h-8 w-8 flex-none place-items-center rounded-lg bg-[#fff0c8] text-[#936700]">
                 <Icon name="wallet" className="h-4 w-4" />
               </span>
-              <p className="mb-0">This reward is higher than your current balance. You can still post it, but you will need {reward - user.wallet.available} more tokens before accepting an applicant. Earn tokens by completing a task.</p>
+              <p className="mb-0">You need {reward - user.wallet.available} more tokens to post this task. Rewards are reserved when posted; earn tokens by completing a task.</p>
             </div>
           )}
 
           <div className="flex flex-wrap items-center gap-3 border-t border-[#edf1f2] pt-5">
-            <Btn type="submit" disabled={busy} className="rounded-xl px-5">
+            <Btn type="submit" disabled={busy || tooExpensive} className="rounded-xl px-5">
               {busy ? 'Posting...' : 'Post task'}
             </Btn>
             <Link to="/tasks" className="text-sm font-semibold text-[#667085] no-underline transition hover:text-[#0a6b61]">Cancel</Link>
