@@ -11,6 +11,8 @@ const taskData = (reward) => ({
   description: 'Please write a script that renames files in a folder.',
   category: 'Programming',
   deliverables: 'A .py file and notes',
+  acceptanceCriteria: 'The script runs without errors and handles empty folders.',
+  estimatedHours: 4,
   reward,
   deadline: future,
 });
@@ -78,17 +80,16 @@ describe('escrow', () => {
     await loginAs(ali.id);
     await addReview(id, ali.id, { rating: 5, comment: 'Great' });
     await expect(addReview(id, ali.id, { rating: 4 })).rejects.toThrow('already reviewed');
+    await loginAs(sara.id);
+    await addReview(id, sara.id, { rating: 4, comment: 'Clear instructions and communication.' });
+    expect(await (await import('../services/reviewService.js')).getRating(ali.id)).toMatchObject({ average: 4, count: 1 });
   });
 
-  it('blocks accepting when the balance is too low and changes nothing', async () => {
+  it('reserves the reward at posting and rejects unaffordable tasks', async () => {
     await loginAs(ali.id);
-    const task = await createTask(ali.id, taskData(50));
-    await loginAs(sara.id);
-    const t = await applyToTask(task.id, sara.id, 'I can do this quickly.');
-    await loginAs(ali.id);
-    await expect(escrow.acceptApplication(task.id, t.applications[0].id, ali.id)).rejects.toThrow(InsufficientTokensError);
-    expect((await getTask(task.id)).status).toBe('Open');
+    await expect(createTask(ali.id, taskData(50))).rejects.toThrow(InsufficientTokensError);
     expect((await getUser(ali.id)).wallet.locked).toBe(0);
+    expect((await getUser(ali.id)).wallet.available).toBe(10);
   });
 
   it('refunds when an assigned task is cancelled', async () => {

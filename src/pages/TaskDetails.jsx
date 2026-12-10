@@ -34,7 +34,8 @@ export default function TaskDetails() {
   const { user, tick, refresh } = useAuth();
   const toast = useToast();
   const { data: task, loading, error, reload } = useLoad(() => getTask(id), [id, tick]);
-  const { data: review, reload: reloadReview } = useLoad(() => getReviewForTask(id), [id, tick]);
+  const { data: reviews = [], reload: reloadReview } = useLoad(() => getReviewForTask(id), [id, tick]);
+  const reviewList = Array.isArray(reviews) ? reviews : [];
 
   const [modal, setModal] = useState(null); // which popup is open
   const [busy, setBusy] = useState(false);
@@ -164,12 +165,13 @@ export default function TaskDetails() {
   }
 
   const pending = task.applications.filter((a) => a.status === 'pending');
-  const notEnough = user.wallet.available < task.reward;
+  const myReview = reviewList.find((item) => item.reviewerId === user.id);
   const canRebut =
     task.status === STATUS.DISPUTED &&
     (isRequester || isProvider) &&
     user.id !== task.disputedBy &&
-    !task.disputeRebuttal;
+    !task.disputeRebuttal &&
+    (!task.disputeRebuttalDeadlineAt || Date.now() <= new Date(task.disputeRebuttalDeadlineAt).getTime());
 
   return (
     <div className="mx-auto w-full max-w-[1440px] px-4 py-7 sm:px-6 sm:py-10 lg:px-8">
@@ -197,13 +199,17 @@ export default function TaskDetails() {
             <p className="mb-6 whitespace-pre-wrap leading-7 text-[#475467]">{task.description}</p>
             <h2 className="mb-2 font-['Bricolage_Grotesque'] text-xl font-bold text-[#19233b]">{isProvider ? 'What you will deliver' : 'What you will receive'}</h2>
             <p className="mb-0 whitespace-pre-wrap leading-7 text-[#475467]">{task.deliverables}</p>
+            <h2 className="mb-2 mt-6 font-['Bricolage_Grotesque'] text-xl font-bold text-[#19233b]">Acceptance criteria</h2>
+            <p className="mb-3 whitespace-pre-wrap leading-7 text-[#475467]">{task.acceptanceCriteria}</p>
+            <p className="mb-0 text-sm text-[#667085]">Estimated effort: {task.estimatedHours} hour{task.estimatedHours === 1 ? '' : 's'}</p>
           </section>
 
           {/* ---------- Provider actions ---------- */}
           {isProvider && task.status === STATUS.ASSIGNED && (
             <section className={CARD_CLASS}>
               <h2 className="mb-2 font-['Bricolage_Grotesque'] text-xl font-bold text-[#19233b]">You were selected</h2>
-              <p className="mb-5 leading-6 text-[#667085]">{task.reward} tokens are locked in escrow and will be yours when {task.requesterName} approves your work.</p>
+              <p className="mb-3 leading-6 text-[#667085]">{task.reward} tokens were reserved when the task was posted and will be yours when {task.requesterName} approves your work.</p>
+              <p className="mb-5 text-sm font-semibold text-[#8b554a]">Start within 24 hours of selection or the task will be cancelled and refunded.</p>
               <Btn onClick={() => run(() => escrow.startWork(task.id, user.id), 'Work started.')}>Start working</Btn>
             </section>
           )}
@@ -240,7 +246,12 @@ export default function TaskDetails() {
               </div>
             </form>
           )}
-          {isProvider && task.status === STATUS.SUBMITTED && <div className="rounded-xl border border-[#d7e3fb] bg-[#eff4ff] px-4 py-3 text-sm leading-6 text-[#405487]">Your work was submitted. Waiting for {task.requesterName} to review it.</div>}
+          {isProvider && task.status === STATUS.SUBMITTED && (
+            <div className="rounded-xl border border-[#d7e3fb] bg-[#eff4ff] px-4 py-3 text-sm leading-6 text-[#405487]">
+              <p className="mb-3">Your work was submitted. Waiting for {task.requesterName} to review it within 24 hours.</p>
+              <Btn size="sm" variant="ghost" onClick={() => setModal('dispute')}>Raise a dispute</Btn>
+            </div>
+          )}
 
           {/* ---------- Submitted work ---------- */}
           {task.submission && [STATUS.SUBMITTED, STATUS.COMPLETED, STATUS.DISPUTED].includes(task.status) && (isRequester || isProvider || isAdmin) && (
@@ -250,12 +261,22 @@ export default function TaskDetails() {
               {task.submission.link && <p><a className="font-semibold text-[#0a6b61] underline decoration-[#b4d9d3] underline-offset-2 hover:decoration-[#0a6b61]" href={task.submission.link} target="_blank" rel="noreferrer">Open the link</a></p>}
               <SubmissionFiles files={task.submission.files || []} />
               <p className="mb-4 text-xs text-[#7b8494]">Submitted {timeAgo(task.submission.submittedAt)}</p>
-              {isRequester && task.status === STATUS.SUBMITTED && (
+              {task.status === STATUS.SUBMITTED && task.reviewDeadlineAt && (
+                <p className="mb-4 text-sm text-[#667085]">
+                  Please review within 24 hours. {task.reviewEscalatedAt
+                    ? 'This task has been escalated to administrators; escrow remains locked.'
+                    : `Review deadline: ${formatDate(task.reviewDeadlineAt.slice(0, 10))}.`}
+                </p>
+              )}
+              {isRequester && task.status === STATUS.SUBMITTED && !task.reviewEscalatedAt && (
                 <div className="flex flex-wrap gap-3">
                   <Btn disabled={busy} onClick={() => setModal('approve')}>Approve and pay {task.reward} tokens</Btn>
                   <Btn variant="ghost" onClick={() => setModal('revision')}>Request changes ({MAX_REVISIONS - task.revisionCount} left)</Btn>
                   <Btn variant="ghost" onClick={() => setModal('dispute')}>Raise a dispute</Btn>
                 </div>
+              )}
+              {isRequester && task.status === STATUS.SUBMITTED && task.reviewEscalatedAt && (
+                <p className="mb-0 text-sm text-[#667085]">This task is under administrator review. Escrow remains locked until a decision is made.</p>
               )}
             </section>
           )}
@@ -266,11 +287,16 @@ export default function TaskDetails() {
               <h2 className="mb-3 font-['Bricolage_Grotesque'] text-xl font-bold text-[#19233b]">Dispute details</h2>
               <p className="mb-1 text-xs font-bold uppercase tracking-wide text-[#8b554a]">Initial report</p>
               <p className="mb-4 whitespace-pre-wrap leading-6 text-[#475467]">{task.disputeReason}</p>
+              {task.disputeEvidenceLink && <p className="mb-4"><a href={task.disputeEvidenceLink} target="_blank" rel="noreferrer" className="font-semibold text-[#0a6b61] underline">Open dispute evidence</a></p>}
               {task.disputeRebuttal && (
                 <div className="mb-5 rounded-xl bg-[#f7f9f8] p-4">
                   <p className="mb-1 text-xs font-bold uppercase tracking-wide text-[#0a6b61]">Response from other party</p>
                   <p className="mb-0 whitespace-pre-wrap text-sm leading-6 text-[#344054]">{task.disputeRebuttal}</p>
+                  {task.disputeRebuttalEvidenceLink && <a href={task.disputeRebuttalEvidenceLink} target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm font-semibold text-[#0a6b61] underline">Open response evidence</a>}
                 </div>
+              )}
+              {task.disputeRebuttalDeadlineAt && !task.disputeRebuttal && (
+                <p className="mb-4 text-sm text-[#667085]">The other party has 48 hours after the dispute is raised to respond.</p>
               )}
               {canRebut && (
                 <div className="mb-4">
@@ -295,9 +321,6 @@ export default function TaskDetails() {
               <div className="border-b border-[#edf1f2] px-5 py-4 sm:px-6">
                 <h2 className="mb-0 font-['Bricolage_Grotesque'] text-xl font-bold text-[#19233b]">Applicants ({pending.length})</h2>
               </div>
-              {notEnough && pending.length > 0 && (
-                <div className="m-4 rounded-xl border border-[#f1dfb6] bg-[#fff9e9] px-4 py-3 text-sm leading-6 text-[#755a1b]">You have {user.wallet.available} tokens but this task pays {task.reward}. Earn more tokens before accepting someone.</div>
-              )}
               {pending.length === 0 && <p className="mb-0 px-5 py-4 text-sm text-[#7b8494] sm:px-6">No applications yet. You will get an alert when someone applies.</p>}
               {pending.map((a) => (
                 <div key={a.id} className="border-t border-[#edf1f2] px-5 py-4 sm:px-6">
@@ -362,17 +385,21 @@ export default function TaskDetails() {
           )}
 
           {/* ---------- Review ---------- */}
-          {task.status === STATUS.COMPLETED && review && (
+          {task.status === STATUS.COMPLETED && reviewList.length > 0 && (
             <section className={CARD_CLASS}>
-              <h2 className="mb-3 font-['Bricolage_Grotesque'] text-xl font-bold text-[#19233b]">Review</h2>
-              <StarDisplay value={review.rating} />
-              <p className="mb-3 mt-3 whitespace-pre-wrap leading-6 text-[#475467]">{review.comment || 'No written comment.'}</p>
-              <p className="mb-0 text-xs text-[#7b8494]">By {review.reviewerName}</p>
+              <h2 className="mb-3 font-['Bricolage_Grotesque'] text-xl font-bold text-[#19233b]">Reviews</h2>
+              {reviewList.map((item) => (
+                <div key={item.id} className="border-t border-[#edf1f2] py-3 first:border-0 first:pt-0">
+                  <p className="mb-1 text-sm font-semibold text-[#344054]">{item.reviewerName} reviewed {item.revieweeName}</p>
+                  <StarDisplay value={item.rating} />
+                  <p className="mb-1 mt-2 whitespace-pre-wrap leading-6 text-[#475467]">{item.comment || 'No written comment.'}</p>
+                </div>
+              ))}
             </section>
           )}
-          {task.status === STATUS.COMPLETED && isRequester && !task.reviewed && (
+          {task.status === STATUS.COMPLETED && (isRequester || isProvider) && !myReview && (
             <form className={CARD_CLASS} onSubmit={submitReview} noValidate>
-              <h2 className="mb-4 font-['Bricolage_Grotesque'] text-xl font-bold text-[#19233b]">Rate {task.providerName}</h2>
+              <h2 className="mb-4 font-['Bricolage_Grotesque'] text-xl font-bold text-[#19233b]">Rate {isRequester ? task.providerName : task.requesterName}</h2>
               <Field label="Your rating" error={rev.error}><StarInput value={rev.rating} onChange={(rating) => setRev({ ...rev, rating })} /></Field>
               <Field label="Comment (optional)" id="comment"><textarea id="comment" className={`${INPUT_CLASS} min-h-28 resize-y leading-6`} value={rev.comment} onChange={(e) => setRev({ ...rev, comment: e.target.value })} /></Field>
               <Btn type="submit">Post review</Btn>
@@ -476,9 +503,11 @@ export default function TaskDetails() {
       {modal?.accept && (
         <ConfirmModal
           title={`Accept ${modal.accept.providerName}?`}
-          message={`${task.reward} tokens will move from your available balance into escrow. They go to ${modal.accept.providerName} only after you approve the work.`}
-          confirmLabel="Accept and lock tokens"
-          onConfirm={() => run(() => escrow.acceptApplication(task.id, modal.accept.id, user.id), 'Applicant accepted. Tokens are locked.')}
+          message={task.escrowReserved
+            ? `${task.reward} tokens are already held in escrow. They go to ${modal.accept.providerName} only after you approve the work.`
+            : `${task.reward} tokens will be reserved from your available balance now. They go to ${modal.accept.providerName} only after you approve the work.`}
+          confirmLabel={task.escrowReserved ? 'Accept applicant' : 'Accept and reserve tokens'}
+          onConfirm={() => run(() => escrow.acceptApplication(task.id, modal.accept.id, user.id), 'Applicant accepted.')}
           onClose={() => setModal(null)}
         />
       )}
@@ -492,7 +521,9 @@ export default function TaskDetails() {
           title="Cancel this task?"
           message={
             task.status === STATUS.OPEN
-              ? 'The task will be closed and no longer appear in the task list.'
+              ? task.escrowReserved
+                ? 'The task will be closed and its reserved tokens refunded.'
+                : 'The task will be closed. This older task has no reserved escrow to refund.'
               : 'Your locked tokens will be refunded and the provider will be told.'
           }
           confirmLabel="Cancel task"
@@ -524,16 +555,16 @@ export default function TaskDetails() {
         </TextModal>
       )}
       {modal === 'dispute' && (
-        <TextModal danger title="Raise a dispute" label="What is the problem?" confirmLabel="Raise dispute"
-          onSubmit={async (text) => { await escrow.raiseDispute(task.id, user.id, text); await afterChange('Dispute raised. An administrator will review it.'); }} onClose={() => setModal(null)}>
-          <p className="mb-4 text-sm text-[#667085]">The tokens stay locked until an administrator decides.</p>
-        </TextModal>
+        <EvidenceTextModal danger title="Raise a dispute" label="What is the problem?" confirmLabel="Raise dispute"
+          onSubmit={async ({ text, link }) => { await escrow.raiseDispute(task.id, user.id, { reason: text, evidenceLink: link }); await afterChange('Dispute raised. An administrator will review it.'); }} onClose={() => setModal(null)}>
+          <p className="mb-4 text-sm text-[#667085]">The tokens stay locked until an administrator decides. You may include an evidence link.</p>
+        </EvidenceTextModal>
       )}
       {modal === 'rebuttal' && (
-        <TextModal title="Submit dispute response" label="Explain your side" confirmLabel="Submit response"
-          onSubmit={async (text) => { await escrow.submitDisputeRebuttal(task.id, text); await afterChange('Response submitted.'); }} onClose={() => setModal(null)}>
-          <p className="mb-4 text-sm text-[#667085]">An administrator will review both statements before deciding.</p>
-        </TextModal>
+        <EvidenceTextModal title="Submit dispute response" label="Explain your side" confirmLabel="Submit response"
+          onSubmit={async ({ text, link }) => { await escrow.submitDisputeRebuttal(task.id, { rebuttal: text, evidenceLink: link }); await afterChange('Response submitted.'); }} onClose={() => setModal(null)}>
+          <p className="mb-4 text-sm text-[#667085]">Submit your response within 48 hours. An administrator will review both statements before deciding.</p>
+        </EvidenceTextModal>
       )}
     </div>
   );
@@ -545,6 +576,8 @@ function EditTaskModal({ task, onSave, onClose }) {
     category: task.category,
     description: task.description,
     deliverables: task.deliverables,
+    acceptanceCriteria: task.acceptanceCriteria,
+    estimatedHours: task.estimatedHours,
     reward: task.reward,
     deadline: task.deadline,
   });
@@ -583,7 +616,13 @@ function EditTaskModal({ task, onSave, onClose }) {
         <Field label="Deliverables" id="edit-deliv" error={errors.deliverables}>
           <textarea id="edit-deliv" className={`${INPUT_CLASS} min-h-20`} value={form.deliverables} onChange={(e) => setForm({ ...form, deliverables: e.target.value })} />
         </Field>
+        <Field label="Acceptance criteria" id="edit-criteria" error={errors.acceptanceCriteria}>
+          <textarea id="edit-criteria" className={`${INPUT_CLASS} min-h-20`} value={form.acceptanceCriteria} onChange={(e) => setForm({ ...form, acceptanceCriteria: e.target.value })} />
+        </Field>
         <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Estimated effort (hours)" id="edit-hours" error={errors.estimatedHours}>
+            <input id="edit-hours" type="number" min="1" max="160" className={INPUT_CLASS} value={form.estimatedHours} onChange={(e) => setForm({ ...form, estimatedHours: Number(e.target.value) })} />
+          </Field>
           <Field label="Reward (tokens)" id="edit-reward" error={errors.reward}>
             <input id="edit-reward" type="number" min="1" max="100" className={INPUT_CLASS} value={form.reward} onChange={(e) => setForm({ ...form, reward: Number(e.target.value) })} />
           </Field>
@@ -593,6 +632,51 @@ function EditTaskModal({ task, onSave, onClose }) {
         </div>
         <div className="flex flex-wrap gap-3 pt-2">
           <Btn type="submit" disabled={busy}>{busy ? 'Saving...' : 'Save changes'}</Btn>
+          <Btn type="button" variant="ghost" onClick={onClose}>Close</Btn>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function EvidenceTextModal({ title, label, confirmLabel, danger, onSubmit, onClose, children }) {
+  const [text, setText] = useState('');
+  const [link, setLink] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await onSubmit({ text, link });
+      onClose();
+    } catch (err) {
+      setError(err.fields?.text || err.fields?.evidenceLink || errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={title} onClose={onClose}>
+      {children}
+      <form onSubmit={submit}>
+        <Field label={label} id="evidence-text" error={error}>
+          <textarea
+            id="evidence-text"
+            className={`${INPUT_CLASS} min-h-32 resize-y`}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            aria-invalid={Boolean(error)}
+          />
+        </Field>
+        <Field label="Evidence link (optional)" id="evidence-link" hint="Use an https:// or http:// link.">
+          <input id="evidence-link" type="url" className={INPUT_CLASS} value={link} onChange={(event) => setLink(event.target.value)} />
+        </Field>
+        <div className="flex flex-wrap gap-3">
+          <Btn type="submit" variant={danger ? 'danger' : 'primary'} disabled={busy}>{confirmLabel}</Btn>
           <Btn type="button" variant="ghost" onClick={onClose}>Close</Btn>
         </div>
       </form>

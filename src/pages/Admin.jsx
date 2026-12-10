@@ -5,7 +5,7 @@ import { useToast } from '../context/ToastContext.jsx';
 import { useLoad } from '../hooks/useLoad.js';
 import * as admin from '../services/adminService.js';
 import * as queryService from '../services/queryService.js';
-import { resolveDispute } from '../services/escrowService.js';
+import { resolveDispute, resolveReviewEscalation } from '../services/escrowService.js';
 import { listUsers } from '../services/authService.js';
 import { TX_LABELS } from '../domain/constants.js';
 import { formatDate } from '../utils/format.js';
@@ -18,7 +18,7 @@ import TokenChip from '../components/ui/TokenChip.jsx';
 import { LoadingState, ErrorState, EmptyState } from '../components/ui/StateMessage.jsx';
 import ConfirmDialog from '../components/ui/ConfirmDialog.jsx';
 
-const TABS = ['Overview', 'Users', 'Transactions', 'Tasks', 'Disputes', 'Queries'];
+const TABS = ['Overview', 'Users', 'Transactions', 'Tasks', 'Disputes', 'Review escalations', 'Queries'];
 
 export default function Admin() {
   const { user, tick } = useAuth();
@@ -69,6 +69,7 @@ export default function Admin() {
           {tab === 'Users' && <Users />}
           {tab === 'Tasks' && <AllTasks />}
           {tab === 'Disputes' && <Disputes />}
+          {tab === 'Review escalations' && <ReviewEscalations />}
           {tab === 'Transactions' && <Transactions />}
           {tab === 'Queries' && <Queries />}
         </div>
@@ -463,12 +464,19 @@ function Disputes() {
               <div>
                 <p className="mb-1 text-xs font-bold uppercase tracking-wide text-[#8b554a]">Reason provided</p>
                 <p className="mb-0 text-sm leading-6 text-[#475467]">{task.disputeReason || 'No reason was provided.'}</p>
+                {task.disputeEvidenceLink && <a href={task.disputeEvidenceLink} target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm font-semibold text-[#0a6b61] underline">Open evidence</a>}
               </div>
               {task.disputeRebuttal && (
                 <div className="border-t border-[#f1d8d1] pt-3">
                   <p className="mb-1 text-xs font-bold uppercase tracking-wide text-[#0a6b61]">Response from other party</p>
                   <p className="mb-0 text-sm leading-6 text-[#344054]">{task.disputeRebuttal}</p>
+                  {task.disputeRebuttalEvidenceLink && <a href={task.disputeRebuttalEvidenceLink} target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm font-semibold text-[#0a6b61] underline">Open response evidence</a>}
                 </div>
+              )}
+              {task.disputeRebuttalDeadlineAt && !task.disputeRebuttal && (
+                <p className="mb-0 border-t border-[#f1d8d1] pt-3 text-xs text-[#667085]">
+                  Response window closes {formatDate(task.disputeRebuttalDeadlineAt.slice(0, 10))}.
+                </p>
               )}
             </div>
             <div className="flex flex-wrap gap-3">
@@ -519,6 +527,73 @@ function Disputes() {
         />
       )}
     </>
+  );
+}
+
+function ReviewEscalations() {
+  const { user, refresh } = useAuth();
+  const toast = useToast();
+  const [confirm, setConfirm] = useState(null);
+  const { data, loading, error, reload } = useLoad(
+    async () => (await admin.listAllTasks(user.id)).filter((task) => task.status === 'Submitted' && task.reviewEscalatedAt),
+    [user.id]
+  );
+  if (loading && !data) return <LoadingState />;
+  if (error) return <ErrorState error={error} />;
+
+  async function decide() {
+    try {
+      await resolveReviewEscalation(confirm.task.id, confirm.decision);
+      toast('Review escalation resolved.', 'success');
+      setConfirm(null);
+      await refresh();
+      reload();
+    } catch (err) {
+      toast(errorMessage(err), 'error');
+    }
+  }
+
+  return (
+    <section className="rounded-2xl border border-[#e1e8e9] bg-white p-5 shadow-[0_8px_30px_rgba(25,35,59,0.04)] sm:p-6">
+      <PanelHeading
+        eyebrow="Marketplace support"
+        title="Overdue review escalations"
+        description="Choose whether to release or refund escrow after the requester misses the review window. Funds stay locked until you decide."
+        count={`${data.length} awaiting decision`}
+      />
+      {data.length === 0 ? (
+        <EmptyState title="No overdue reviews">Tasks are listed here after the reminder and 24-hour grace period expire.</EmptyState>
+      ) : (
+        <div className="grid gap-4">
+          {data.map((task) => (
+            <article key={task.id} className="rounded-xl border border-[#e1e8e9] p-4">
+              <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="mb-1 font-semibold text-[#19233b]"><Link to={`/tasks/${task.id}`} className="text-inherit no-underline hover:text-[#0a6b61]">{task.title}</Link></h3>
+                  <p className="mb-0 text-sm text-[#667085]">{task.requesterName} <span className="text-[#98a2b3]">vs.</span> {task.providerName}</p>
+                </div>
+                <TokenChip amount={task.reward} />
+              </div>
+              <p className="mb-3 text-sm text-[#667085]">Submitted {task.submission?.submittedAt ? formatDate(task.submission.submittedAt.slice(0, 10)) : 'date unavailable'}; escrow remains locked.</p>
+              <div className="flex flex-wrap gap-3">
+                <Btn size="sm" onClick={() => setConfirm({ task, decision: 'release' })}>Release to provider</Btn>
+                <Btn size="sm" variant="danger" onClick={() => setConfirm({ task, decision: 'refund' })}>Refund requester</Btn>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+      {confirm && (
+        <ConfirmDialog
+          danger={confirm.decision === 'refund'}
+          title={confirm.decision === 'release' ? 'Release escrow to the provider?' : 'Refund escrow to the requester?'}
+          message={`${confirm.task.reward} tokens will ${confirm.decision === 'release' ? `go to ${confirm.task.providerName}` : `return to ${confirm.task.requesterName}`}.`}
+          confirmLabel={confirm.decision === 'release' ? 'Release tokens' : 'Refund tokens'}
+          onConfirm={decide}
+          onClose={() => setConfirm(null)}
+        />
+      )}
+    </section>
   );
 }
 

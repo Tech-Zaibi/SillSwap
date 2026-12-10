@@ -43,10 +43,10 @@ export class TaskRepository extends BaseRepository {
       const appPh = applicantIds.map((_, i) => `$${i + 1}`).join(', ');
       const [ratingRows, completedRows] = await Promise.all([
         c.query(
-          `SELECT provider_id, COUNT(*) AS count, AVG(rating) AS average
-           FROM reviews
-           WHERE provider_id IN (${appPh})
-           GROUP BY provider_id`,
+          `SELECT reviewee_id AS provider_id, COUNT(*) AS count, AVG(rating) AS average
+           FROM task_reviews
+           WHERE reviewee_id IN (${appPh})
+           GROUP BY reviewee_id`,
           applicantIds
         ),
         c.query(
@@ -134,8 +134,16 @@ export class TaskRepository extends BaseRepository {
         description: t.description,
         category: t.category,
         deliverables: t.deliverables,
+        acceptanceCriteria: t.acceptance_criteria || '',
+        estimatedHours: Number(t.estimated_hours || 1),
         reward: Number(t.reward),
+        escrowReserved: Boolean(t.escrow_reserved),
         deadline: t.deadline,
+        acceptedAt: toIso(t.accepted_at),
+        startedAt: toIso(t.started_at),
+        reviewDeadlineAt: toIso(t.review_deadline_at),
+        reviewRemindedAt: toIso(t.review_reminded_at),
+        reviewEscalatedAt: toIso(t.review_escalated_at),
         requesterId: t.requester_id,
         requesterName: t.requester_name,
         providerId: t.provider_id || null,
@@ -155,10 +163,13 @@ export class TaskRepository extends BaseRepository {
         revisionCount: Number(t.revision_count),
         revisionNote: t.revision_note || null,
         disputeReason: dispute?.reason || null,
+        disputeEvidenceLink: dispute?.evidence_link || '',
         disputedBy: dispute?.raised_by || null,
         disputeRebuttal: dispute?.rebuttal || null,
+        disputeRebuttalEvidenceLink: dispute?.rebuttal_evidence_link || '',
         disputeRebuttalBy: dispute?.rebuttal_by || null,
         disputeRebuttalAt: toIso(dispute?.rebuttal_at),
+        disputeRebuttalDeadlineAt: toIso(dispute?.rebuttal_deadline_at),
         resolution: dispute?.resolution || null,
         providerShare: dispute?.provider_share !== null && dispute?.provider_share !== undefined ? Number(dispute.provider_share) : null,
         resolutionNote: dispute?.resolution_note || null,
@@ -188,8 +199,8 @@ export class TaskRepository extends BaseRepository {
   async create(task, tx) {
     const c = this.client(tx);
     await c.query(
-      `INSERT INTO tasks (id, requester_id, provider_id, title, description, category, deliverables, reward, deadline, status, revision_count, revision_note, reviewed, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+      `INSERT INTO tasks (id, requester_id, provider_id, title, description, category, deliverables, acceptance_criteria, estimated_hours, reward, escrow_reserved, deadline, status, revision_count, revision_note, reviewed, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
       [
         task.id,
         task.requesterId,
@@ -198,7 +209,10 @@ export class TaskRepository extends BaseRepository {
         task.description,
         task.category,
         task.deliverables,
+        task.acceptanceCriteria,
+        task.estimatedHours,
         task.reward,
+        c.bool(true),
         task.deadline,
         task.status,
         0,
@@ -214,13 +228,14 @@ export class TaskRepository extends BaseRepository {
     return this.findById(task.id, c);
   }
 
-  async updateOpenTask(taskId, { title, description, category, deliverables, reward, deadline }, at, tx) {
+  async updateOpenTask(taskId, { title, description, category, deliverables, acceptanceCriteria, estimatedHours, reward, deadline }, at, tx) {
     const c = this.client(tx);
     await c.query(
       `UPDATE tasks
-       SET title = $1, description = $2, category = $3, deliverables = $4, reward = $5, deadline = $6
-       WHERE id = $7`,
-      [title, description, category, deliverables, reward, deadline, taskId]
+       SET title = $1, description = $2, category = $3, deliverables = $4,
+           acceptance_criteria = $5, estimated_hours = $6, reward = $7, escrow_reserved = $8
+       WHERE id = $9`,
+      [title, description, category, deliverables, acceptanceCriteria, estimatedHours, reward, c.bool(true), taskId]
     );
     await c.query(
       'INSERT INTO task_history (task_id, status, note, created_at) VALUES ($1, $2, $3, $4)',
@@ -328,6 +343,22 @@ export class TaskRepository extends BaseRepository {
     return this.#hydrate(rows, c);
   }
 
+  async listDueStartTaskIds(cutoff) {
+    return this.client().query(
+      "SELECT id FROM tasks WHERE status = 'Assigned' AND accepted_at <= $1",
+      [cutoff]
+    ).then((rows) => rows.map((row) => row.id));
+  }
+
+  async listDueReviewTaskIds(now, escalationCutoff) {
+    return this.client().query(
+      `SELECT id FROM tasks
+       WHERE status = 'Submitted' AND review_deadline_at <= $1
+         AND (review_reminded_at IS NULL OR (review_reminded_at <= $2 AND review_escalated_at IS NULL))`,
+      [now, escalationCutoff]
+    ).then((rows) => rows.map((row) => row.id));
+  }
+
   async addApplication({ id, taskId, providerId, message, createdAt }, tx) {
     const c = this.client(tx);
     await c.query(
@@ -347,7 +378,9 @@ export class TaskRepository extends BaseRepository {
 
   async acceptApplication(taskId, acceptedAppId, providerId, nextStatus, note, at, tx) {
     const c = this.client(tx);
-    await c.query('UPDATE tasks SET provider_id = $1, status = $2 WHERE id = $3', [providerId, nextStatus, taskId]);
+    await c.query('UPDATE tasks SET provider_id = $1, status = $2, accepted_at = $3, escrow_reserved = $4 WHERE id = $5', [
+      providerId, nextStatus, at, c.bool(true), taskId,
+    ]);
     await c.query("UPDATE applications SET status = CASE WHEN id = $1 THEN 'accepted' ELSE 'rejected' END WHERE task_id = $2", [
       acceptedAppId,
       taskId,
@@ -360,7 +393,7 @@ export class TaskRepository extends BaseRepository {
     ]);
   }
 
-  async updateStatus(taskId, nextStatus, note, at, tx, { revisionCount, revisionNote, reviewed } = {}) {
+  async updateStatus(taskId, nextStatus, note, at, tx, { revisionCount, revisionNote, reviewed, startedAt, reviewDeadlineAt, reviewRemindedAt, reviewEscalatedAt } = {}) {
     const c = this.client(tx);
     const sets = ['status = $1'];
     const params = [nextStatus];
@@ -371,6 +404,10 @@ export class TaskRepository extends BaseRepository {
     if (revisionCount !== undefined) addSet('revision_count', revisionCount);
     if (revisionNote !== undefined) addSet('revision_note', revisionNote);
     if (reviewed !== undefined) addSet('reviewed', c.bool(reviewed));
+    if (startedAt !== undefined) addSet('started_at', startedAt);
+    if (reviewDeadlineAt !== undefined) addSet('review_deadline_at', reviewDeadlineAt);
+    if (reviewRemindedAt !== undefined) addSet('review_reminded_at', reviewRemindedAt);
+    if (reviewEscalatedAt !== undefined) addSet('review_escalated_at', reviewEscalatedAt);
 
     params.push(taskId);
     await c.query(`UPDATE tasks SET ${sets.join(', ')} WHERE id = $${params.length}`, params);
@@ -424,19 +461,19 @@ export class TaskRepository extends BaseRepository {
     );
   }
 
-  async createDispute({ id, taskId, raisedBy, reason, createdAt }, tx) {
+  async createDispute({ id, taskId, raisedBy, reason, evidenceLink, rebuttalDeadlineAt, createdAt }, tx) {
     const c = this.client(tx);
     await c.query(
-      'INSERT INTO disputes (id, task_id, raised_by, reason, created_at) VALUES ($1, $2, $3, $4, $5)',
-      [id, taskId, raisedBy, reason, createdAt]
+      'INSERT INTO disputes (id, task_id, raised_by, reason, evidence_link, rebuttal_deadline_at, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+      [id, taskId, raisedBy, reason, evidenceLink || null, rebuttalDeadlineAt, createdAt]
     );
   }
 
-  async addDisputeRebuttal(taskId, { rebuttal, rebuttalBy, rebuttalAt }, tx) {
+  async addDisputeRebuttal(taskId, { rebuttal, evidenceLink, rebuttalBy, rebuttalAt }, tx) {
     const c = this.client(tx);
     await c.query(
-      'UPDATE disputes SET rebuttal = $1, rebuttal_by = $2, rebuttal_at = $3 WHERE task_id = $4 AND resolution IS NULL',
-      [rebuttal, rebuttalBy, rebuttalAt, taskId]
+      'UPDATE disputes SET rebuttal = $1, rebuttal_evidence_link = $2, rebuttal_by = $3, rebuttal_at = $4 WHERE task_id = $5 AND resolution IS NULL',
+      [rebuttal, evidenceLink || null, rebuttalBy, rebuttalAt, taskId]
     );
   }
 

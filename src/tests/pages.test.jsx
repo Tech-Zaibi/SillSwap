@@ -67,6 +67,10 @@ describe('pages render with demo data', () => {
     for (const account of accounts) {
       await loginAs(account.userId);
       await renderAt('/login', async (el) => {
+        const deadline = Date.now() + 5000;
+        while (!el.querySelector('.hero h1') && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
         expect(el.querySelector('.hero h1')?.textContent).toContain('Get help with your skills');
         expect(el.querySelector('.hero a.btn')?.getAttribute('href')).toBe(account.dashboard);
         expect(el.querySelector(`.nav-links a[href="${account.dashboard}"]`)).not.toBeNull();

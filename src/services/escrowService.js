@@ -42,17 +42,19 @@ export async function requestRevision(taskId, _actorId, note) {
   });
 }
 
-export async function raiseDispute(taskId, _actorId, reason) {
+export async function raiseDispute(taskId, _actorId, details) {
+  const { reason, evidenceLink = '' } = typeof details === 'string' ? { reason: details } : details;
   await apiRequest(`/tasks/${encodeURIComponent(taskId)}/dispute`, {
     method: 'POST',
-    body: { reason },
+    body: { reason, evidenceLink },
   });
 }
 
-export async function submitDisputeRebuttal(taskId, rebuttal) {
+export async function submitDisputeRebuttal(taskId, details) {
+  const { rebuttal, evidenceLink = '' } = typeof details === 'string' ? { rebuttal: details } : details;
   await apiRequest(`/tasks/${encodeURIComponent(taskId)}/dispute/rebuttal`, {
     method: 'POST',
-    body: { rebuttal },
+    body: { rebuttal, evidenceLink },
   });
 }
 
@@ -64,5 +66,12 @@ export async function resolveDispute(taskId, _adminId, decision, extra = {}) {
   await apiRequest(`/admin/tasks/${encodeURIComponent(taskId)}/resolve`, {
     method: 'POST',
     body: { decision, ...extra },
+  });
+}
+
+export async function resolveReviewEscalation(taskId, decision, note = '') {
+  await apiRequest(`/admin/tasks/${encodeURIComponent(taskId)}/review-escalation/resolve`, {
+    method: 'POST',
+    body: { decision, note },
   });
 }

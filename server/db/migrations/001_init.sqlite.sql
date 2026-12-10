@@ -37,9 +37,17 @@ CREATE TABLE IF NOT EXISTS tasks (
   description TEXT NOT NULL,
   category TEXT NOT NULL,
   deliverables TEXT NOT NULL,
+  acceptance_criteria TEXT NOT NULL DEFAULT '',
+  estimated_hours INTEGER NOT NULL DEFAULT 1 CHECK (estimated_hours BETWEEN 1 AND 160),
   reward INTEGER NOT NULL CHECK (reward BETWEEN 1 AND 100),
+  escrow_reserved INTEGER NOT NULL DEFAULT 1 CHECK (escrow_reserved IN (0, 1)),
   deadline TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('Open', 'Assigned', 'In Progress', 'Submitted', 'Completed', 'Disputed', 'Cancelled')),
+  accepted_at TEXT,
+  started_at TEXT,
+  review_deadline_at TEXT,
+  review_reminded_at TEXT,
+  review_escalated_at TEXT,
   revision_count INTEGER NOT NULL DEFAULT 0 CHECK (revision_count >= 0),
   revision_note TEXT,
   reviewed INTEGER NOT NULL DEFAULT 0 CHECK (reviewed IN (0, 1)),
@@ -95,9 +103,12 @@ CREATE TABLE IF NOT EXISTS disputes (
   task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
   raised_by TEXT NOT NULL REFERENCES users(id),
   reason TEXT NOT NULL,
+  evidence_link TEXT,
   rebuttal TEXT,
+  rebuttal_evidence_link TEXT,
   rebuttal_by TEXT REFERENCES users(id),
   rebuttal_at TEXT,
+  rebuttal_deadline_at TEXT,
   resolution TEXT CHECK (resolution IN ('release', 'refund', 'split')),
   provider_share INTEGER CHECK (provider_share IS NULL OR provider_share >= 0),
   resolution_note TEXT,
@@ -114,6 +125,17 @@ CREATE TABLE IF NOT EXISTS reviews (
   rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
   comment TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS task_reviews (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  reviewer_id TEXT NOT NULL REFERENCES users(id),
+  reviewee_id TEXT NOT NULL REFERENCES users(id),
+  rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+  comment TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  UNIQUE (task_id, reviewer_id)
 );
 
 CREATE TABLE IF NOT EXISTS transactions (
@@ -155,4 +177,5 @@ CREATE INDEX IF NOT EXISTS idx_task_messages_task ON task_messages(task_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_user ON transactions(user_id);
 CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, is_read);
 CREATE INDEX IF NOT EXISTS idx_reviews_provider ON reviews(provider_id);
+CREATE INDEX IF NOT EXISTS idx_task_reviews_reviewee ON task_reviews(reviewee_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_queries_status_created ON queries(status, created_at);

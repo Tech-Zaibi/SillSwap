@@ -19,21 +19,23 @@ export class ReviewService {
     await this.db.transaction(async (tx) => {
       const task = await this.taskRepo.findById(taskId, tx, { forUpdate: true });
       if (!task) throw new NotFoundError('Task not found.');
-      if (task.requesterId !== reviewerId) {
-        throw new UnauthorizedError('Only the requester can leave a review.');
+      if (![task.requesterId, task.providerId].includes(reviewerId)) {
+        throw new UnauthorizedError('Only a participant in this task can leave a review.');
       }
       if (task.status !== STATUS.COMPLETED) {
         throw new ValidationError('You can review only after the task is completed.');
       }
-      if (task.reviewed) {
+      const revieweeId = reviewerId === task.requesterId ? task.providerId : task.requesterId;
+      const existing = await this.reviewRepo.findByTaskId(taskId, tx);
+      if (existing.some((item) => item.reviewerId === reviewerId)) {
         throw new ValidationError('You already reviewed this task.');
       }
 
-      review = await this.reviewRepo.create(
+      const reviews = await this.reviewRepo.create(
         {
           id: newId('r'),
           taskId,
-          providerId: task.providerId,
+          revieweeId,
           reviewerId,
           rating,
           comment: (comment || '').trim(),
@@ -41,12 +43,15 @@ export class ReviewService {
         },
         tx
       );
-      await this.taskRepo.markReviewed(taskId, tx);
+      if (reviewerId === task.requesterId) {
+        await this.taskRepo.markReviewed(taskId, tx);
+      }
+      review = reviews.find((item) => item.reviewerId === reviewerId);
       notification = await this.notificationService.createInTx(
         tx,
-        task.providerId,
+        revieweeId,
         `You received a ${rating}-star review for "${task.title}".`,
-        `/users/${task.providerId}`
+        `/users/${revieweeId}`
       );
     });
 

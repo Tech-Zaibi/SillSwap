@@ -120,6 +120,32 @@ export async function createDatabase(options = {}) {
           ALTER TABLE disputes ADD COLUMN IF NOT EXISTS rebuttal_at TIMESTAMPTZ;
           ALTER TABLE disputes ADD COLUMN IF NOT EXISTS provider_share INTEGER;
           ALTER TABLE disputes ADD COLUMN IF NOT EXISTS resolution_note TEXT;
+          ALTER TABLE tasks ADD COLUMN IF NOT EXISTS acceptance_criteria TEXT NOT NULL DEFAULT '';
+          ALTER TABLE tasks ADD COLUMN IF NOT EXISTS estimated_hours INTEGER NOT NULL DEFAULT 1;
+          ALTER TABLE tasks ADD COLUMN IF NOT EXISTS escrow_reserved BOOLEAN NOT NULL DEFAULT FALSE;
+          UPDATE tasks SET escrow_reserved = TRUE WHERE status <> 'Open' AND escrow_reserved = FALSE;
+          ALTER TABLE tasks ADD COLUMN IF NOT EXISTS accepted_at TIMESTAMPTZ;
+          ALTER TABLE tasks ADD COLUMN IF NOT EXISTS started_at TIMESTAMPTZ;
+          ALTER TABLE tasks ADD COLUMN IF NOT EXISTS review_deadline_at TIMESTAMPTZ;
+          ALTER TABLE tasks ADD COLUMN IF NOT EXISTS review_reminded_at TIMESTAMPTZ;
+          ALTER TABLE tasks ADD COLUMN IF NOT EXISTS review_escalated_at TIMESTAMPTZ;
+          ALTER TABLE disputes ADD COLUMN IF NOT EXISTS evidence_link TEXT;
+          ALTER TABLE disputes ADD COLUMN IF NOT EXISTS rebuttal_evidence_link TEXT;
+          ALTER TABLE disputes ADD COLUMN IF NOT EXISTS rebuttal_deadline_at TIMESTAMPTZ;
+          CREATE TABLE IF NOT EXISTS task_reviews (
+            id TEXT PRIMARY KEY,
+            task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+            reviewer_id TEXT NOT NULL REFERENCES users(id),
+            reviewee_id TEXT NOT NULL REFERENCES users(id),
+            rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+            comment TEXT NOT NULL DEFAULT '',
+            created_at TIMESTAMPTZ NOT NULL,
+            UNIQUE (task_id, reviewer_id)
+          );
+          CREATE INDEX IF NOT EXISTS idx_task_reviews_reviewee ON task_reviews(reviewee_id, created_at);
+          INSERT INTO task_reviews (id, task_id, reviewer_id, reviewee_id, rating, comment, created_at)
+          SELECT id, task_id, reviewer_id, provider_id, rating, comment, created_at FROM reviews
+          ON CONFLICT (task_id, reviewer_id) DO NOTHING;
         `);
       },
       async close() {
@@ -169,6 +195,36 @@ export async function createDatabase(options = {}) {
       if (!dispCols.has('rebuttal_at')) nativeDb.exec('ALTER TABLE disputes ADD COLUMN rebuttal_at TEXT');
       if (!dispCols.has('provider_share')) nativeDb.exec('ALTER TABLE disputes ADD COLUMN provider_share INTEGER');
       if (!dispCols.has('resolution_note')) nativeDb.exec('ALTER TABLE disputes ADD COLUMN resolution_note TEXT');
+      const taskCols = new Set(nativeDb.prepare('PRAGMA table_info(tasks)').all().map((c) => c.name));
+      if (!taskCols.has('acceptance_criteria')) nativeDb.exec("ALTER TABLE tasks ADD COLUMN acceptance_criteria TEXT NOT NULL DEFAULT ''");
+      if (!taskCols.has('estimated_hours')) nativeDb.exec('ALTER TABLE tasks ADD COLUMN estimated_hours INTEGER NOT NULL DEFAULT 1');
+      if (!taskCols.has('escrow_reserved')) {
+        nativeDb.exec('ALTER TABLE tasks ADD COLUMN escrow_reserved INTEGER NOT NULL DEFAULT 0');
+        nativeDb.exec("UPDATE tasks SET escrow_reserved = CASE WHEN status = 'Open' THEN 0 ELSE 1 END");
+      }
+      if (!taskCols.has('accepted_at')) nativeDb.exec('ALTER TABLE tasks ADD COLUMN accepted_at TEXT');
+      if (!taskCols.has('started_at')) nativeDb.exec('ALTER TABLE tasks ADD COLUMN started_at TEXT');
+      if (!taskCols.has('review_deadline_at')) nativeDb.exec('ALTER TABLE tasks ADD COLUMN review_deadline_at TEXT');
+      if (!taskCols.has('review_reminded_at')) nativeDb.exec('ALTER TABLE tasks ADD COLUMN review_reminded_at TEXT');
+      if (!taskCols.has('review_escalated_at')) nativeDb.exec('ALTER TABLE tasks ADD COLUMN review_escalated_at TEXT');
+      if (!dispCols.has('evidence_link')) nativeDb.exec('ALTER TABLE disputes ADD COLUMN evidence_link TEXT');
+      if (!dispCols.has('rebuttal_evidence_link')) nativeDb.exec('ALTER TABLE disputes ADD COLUMN rebuttal_evidence_link TEXT');
+      if (!dispCols.has('rebuttal_deadline_at')) nativeDb.exec('ALTER TABLE disputes ADD COLUMN rebuttal_deadline_at TEXT');
+      nativeDb.exec(`
+        CREATE TABLE IF NOT EXISTS task_reviews (
+          id TEXT PRIMARY KEY,
+          task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+          reviewer_id TEXT NOT NULL REFERENCES users(id),
+          reviewee_id TEXT NOT NULL REFERENCES users(id),
+          rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+          comment TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL,
+          UNIQUE (task_id, reviewer_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_task_reviews_reviewee ON task_reviews(reviewee_id, created_at);
+        INSERT OR IGNORE INTO task_reviews (id, task_id, reviewer_id, reviewee_id, rating, comment, created_at)
+        SELECT id, task_id, reviewer_id, provider_id, rating, comment, created_at FROM reviews;
+      `);
     },
     async close() {
       nativeDb.close();

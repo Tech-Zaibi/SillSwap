@@ -2,8 +2,14 @@ import fs from 'node:fs/promises';
 import { User } from '../../src/domain/models/User.js';
 import { InvalidTransitionError, NotFoundError, UnauthorizedError, ValidationError } from '../../src/domain/errors.js';
 import { STATUS, assertTransition } from '../../src/domain/taskStatus.js';
-import { MAX_REVISIONS } from '../../src/domain/constants.js';
-import { validateSubmission, validateFiles, assertValid } from '../../src/utils/validators.js';
+import {
+  DISPUTE_REBUTTAL_SLA_HOURS,
+  MAX_REVISIONS,
+  PROVIDER_START_SLA_HOURS,
+  REVIEW_ESCALATION_GRACE_HOURS,
+  REQUESTER_REVIEW_SLA_HOURS,
+} from '../../src/domain/constants.js';
+import { validateSubmission, validateFiles, validateEvidenceLink, assertValid } from '../../src/utils/validators.js';
 import { newId, nowIso } from '../db/database.js';
 
 function allow(condition, message = 'You are not allowed to do this.') {
@@ -52,11 +58,13 @@ export class EscrowService {
       if (!app) throw new NotFoundError('Application not found.');
       assertTransition(task.status, STATUS.ASSIGNED);
 
-      const requester = await this.#loadUser(actorId, tx, { forUpdate: true });
-      requester.wallet.lock(task.reward);
-
       const at = nowIso();
-      await this.userRepo.updateWallet(requester.id, requester.wallet.toJSON(), tx);
+      if (!task.escrowReserved) {
+        const requester = await this.#loadUser(actorId, tx, { forUpdate: true });
+        requester.wallet.lock(task.reward);
+        await this.userRepo.updateWallet(requester.id, requester.wallet.toJSON(), tx);
+        await this.walletService.log(actorId, 'locked', task.reward, task.id, `Escrow for "${task.title}"`, tx);
+      }
       await this.taskRepo.acceptApplication(
         taskId,
         app.id,
@@ -66,13 +74,11 @@ export class EscrowService {
         at,
         tx
       );
-      await this.walletService.log(actorId, 'locked', task.reward, task.id, `Escrow for "${task.title}"`, tx);
-
       pendingNotifications.push(
         await this.notificationService.createInTx(
           tx,
           app.providerId,
-          `You were selected for "${task.title}". ${task.reward} tokens are locked in escrow.`,
+          `You were selected for "${task.title}". ${task.reward} tokens are already held in escrow. Start within ${PROVIDER_START_SLA_HOURS} hours.`,
           `/tasks/${task.id}`
         )
       );
@@ -98,7 +104,11 @@ export class EscrowService {
       allow(task.providerId === actorId, 'Only the assigned provider can start this task.');
       assertTransition(task.status, STATUS.IN_PROGRESS);
 
-      await this.taskRepo.updateStatus(taskId, STATUS.IN_PROGRESS, 'Provider started work', nowIso(), tx);
+      if (task.acceptedAt && Date.now() > new Date(task.acceptedAt).getTime() + PROVIDER_START_SLA_HOURS * 3600000) {
+        throw new ValidationError('The 24-hour start window has expired. Contact support if this task should be reopened.');
+      }
+      const at = nowIso();
+      await this.taskRepo.updateStatus(taskId, STATUS.IN_PROGRESS, 'Provider started work', at, tx, { startedAt: at });
       notification = await this.notificationService.createInTx(
         tx,
         task.requesterId,
@@ -159,7 +169,15 @@ export class EscrowService {
           },
           tx
         );
-        await this.taskRepo.updateStatus(taskId, STATUS.SUBMITTED, 'Work submitted', submittedAt, tx);
+        const reviewDeadlineAt = new Date(Date.now() + REQUESTER_REVIEW_SLA_HOURS * 3600000).toISOString();
+        await this.taskRepo.updateStatus(
+          taskId,
+          STATUS.SUBMITTED,
+          'Work submitted',
+          submittedAt,
+          tx,
+          { reviewDeadlineAt, reviewRemindedAt: null, reviewEscalatedAt: null }
+        );
 
         notification = await this.notificationService.createInTx(
           tx,
@@ -182,6 +200,9 @@ export class EscrowService {
       const task = await this.taskRepo.findById(taskId, tx, { forUpdate: true });
       if (!task) throw new NotFoundError('Task not found.');
       allow(task.requesterId === actorId, 'Only the requester can approve the work.');
+      if (task.reviewEscalatedAt) {
+        throw new ValidationError('Administrators are reviewing this overdue task; contact them for a resolution.');
+      }
       assertTransition(task.status, STATUS.COMPLETED);
 
       const [requester, provider] = await this.#loadTwoUsersLocked(task.requesterId, task.providerId, tx);
@@ -246,7 +267,9 @@ export class EscrowService {
     this.notificationService.publish(notification);
   }
 
-  async raiseDispute(taskId, actorId, reason) {
+  async raiseDispute(taskId, actorId, details = {}) {
+    const { reason, evidenceLink = '' } = typeof details === 'string' ? { reason: details } : details;
+    assertValid(validateEvidenceLink(evidenceLink));
     const pendingNotifications = [];
     await this.db.transaction(async (tx) => {
       const task = await this.taskRepo.findById(taskId, tx, { forUpdate: true });
@@ -258,12 +281,16 @@ export class EscrowService {
       if (!reason || reason.trim().length < 10) {
         throw new ValidationError(undefined, { text: 'Explain the problem in at least 10 characters.' });
       }
+      if (![STATUS.IN_PROGRESS, STATUS.SUBMITTED].includes(task.status)) {
+        throw new ValidationError('Disputes can only be raised while work is in progress or submitted.');
+      }
       assertTransition(task.status, STATUS.DISPUTED);
 
       const trimmed = reason.trim();
       const at = nowIso();
+      const rebuttalDeadlineAt = new Date(Date.now() + DISPUTE_REBUTTAL_SLA_HOURS * 3600000).toISOString();
       await this.taskRepo.createDispute(
-        { id: newId('d'), taskId, raisedBy: actorId, reason: trimmed, createdAt: at },
+        { id: newId('d'), taskId, raisedBy: actorId, reason: trimmed, evidenceLink: evidenceLink.trim(), rebuttalDeadlineAt, createdAt: at },
         tx
       );
       await this.taskRepo.updateStatus(taskId, STATUS.DISPUTED, `Dispute raised: ${trimmed}`, at, tx);
@@ -287,7 +314,9 @@ export class EscrowService {
     this.notificationService.publish(pendingNotifications);
   }
 
-  async submitDisputeRebuttal(taskId, actorId, rebuttal) {
+  async submitDisputeRebuttal(taskId, actorId, details = {}) {
+    const { rebuttal, evidenceLink = '' } = typeof details === 'string' ? { rebuttal: details } : details;
+    assertValid(validateEvidenceLink(evidenceLink));
     const pendingNotifications = [];
     await this.db.transaction(async (tx) => {
       const task = await this.taskRepo.findById(taskId, tx, { forUpdate: true });
@@ -305,6 +334,9 @@ export class EscrowService {
       if (task.disputeRebuttal) {
         throw new ValidationError('A response has already been submitted for this dispute.');
       }
+      if (task.disputeRebuttalDeadlineAt && Date.now() > new Date(task.disputeRebuttalDeadlineAt).getTime()) {
+        throw new ValidationError('The 48-hour response window has expired. The dispute is now awaiting admin review.');
+      }
       if (!rebuttal || rebuttal.trim().length < 10) {
         throw new ValidationError(undefined, { text: 'Explain your side in at least 10 characters.' });
       }
@@ -312,7 +344,7 @@ export class EscrowService {
       const trimmed = rebuttal.trim();
       await this.taskRepo.addDisputeRebuttal(
         taskId,
-        { rebuttal: trimmed, rebuttalBy: actorId, rebuttalAt: nowIso() },
+        { rebuttal: trimmed, evidenceLink: evidenceLink.trim(), rebuttalBy: actorId, rebuttalAt: nowIso() },
         tx
       );
 
@@ -336,6 +368,112 @@ export class EscrowService {
     this.notificationService.publish(pendingNotifications);
   }
 
+  async processDeadlines(now = new Date()) {
+    const nowTime = now instanceof Date ? now.getTime() : new Date(now).getTime();
+    if (!Number.isFinite(nowTime)) throw new ValidationError('Invalid deadline-processing time.');
+    const nowAt = new Date(nowTime).toISOString();
+    const startCutoff = new Date(nowTime - PROVIDER_START_SLA_HOURS * 3600000).toISOString();
+    const escalationCutoff = new Date(nowTime - REVIEW_ESCALATION_GRACE_HOURS * 3600000).toISOString();
+    const startIds = await this.taskRepo.listDueStartTaskIds(startCutoff);
+    const reviewIds = await this.taskRepo.listDueReviewTaskIds(nowAt, escalationCutoff);
+    const published = [];
+
+    for (const taskId of startIds) {
+      await this.db.transaction(async (tx) => {
+        const task = await this.taskRepo.findById(taskId, tx, { forUpdate: true });
+        if (!task || task.status !== STATUS.ASSIGNED || !task.acceptedAt ||
+            new Date(task.acceptedAt).getTime() > nowTime - PROVIDER_START_SLA_HOURS * 3600000) return;
+        const requester = await this.#loadUser(task.requesterId, tx, { forUpdate: true });
+        requester.wallet.refund(task.reward);
+        await this.userRepo.updateWallet(requester.id, requester.wallet.toJSON(), tx);
+        await this.walletService.log(requester.id, 'refund', task.reward, task.id, `Provider did not start "${task.title}" within 24 hours`, tx);
+        await this.taskRepo.updateStatus(task.id, STATUS.CANCELLED, 'Provider missed the 24-hour start window; escrow refunded', nowAt, tx);
+        published.push(await this.notificationService.createInTx(
+          tx, requester.id, `"${task.title}" was cancelled because the provider did not start within 24 hours. Your tokens were refunded.`, `/tasks/${task.id}`
+        ));
+        if (task.providerId) {
+          published.push(await this.notificationService.createInTx(
+            tx, task.providerId, `Your assignment for "${task.title}" expired because work was not started within 24 hours.`, `/tasks/${task.id}`
+          ));
+        }
+      });
+    }
+
+    for (const taskId of reviewIds) {
+      await this.db.transaction(async (tx) => {
+        const task = await this.taskRepo.findById(taskId, tx, { forUpdate: true });
+        if (!task || task.status !== STATUS.SUBMITTED) return;
+        if (!task.reviewRemindedAt && task.reviewDeadlineAt && new Date(task.reviewDeadlineAt).getTime() <= nowTime) {
+          await this.taskRepo.updateStatus(
+            task.id, STATUS.SUBMITTED, 'Requester reminded to review submitted work', nowAt, tx, { reviewRemindedAt: nowAt }
+          );
+          published.push(await this.notificationService.createInTx(
+            tx, task.requesterId, `Please review the submission for "${task.title}" within the next 24 hours.`, `/tasks/${task.id}`
+          ));
+        } else if (task.reviewRemindedAt && !task.reviewEscalatedAt &&
+          new Date(task.reviewRemindedAt).getTime() <= nowTime - REVIEW_ESCALATION_GRACE_HOURS * 3600000) {
+          await this.taskRepo.updateStatus(
+            task.id, STATUS.SUBMITTED, 'Review window expired; escalated to administrators with escrow locked', nowAt, tx, { reviewEscalatedAt: nowAt }
+          );
+          const admins = await this.userRepo.listAdmins(tx);
+          for (const admin of admins) {
+            published.push(await this.notificationService.createInTx(
+              tx, admin.id, `Review escalation: "${task.title}" awaits a decision. Escrow remains locked.`, '/admin'
+            ));
+          }
+          published.push(await this.notificationService.createInTx(
+            tx, task.requesterId, `The review window for "${task.title}" expired. Administrators will now review the case; escrow remains locked.`, `/tasks/${task.id}`
+          ));
+        }
+      });
+    }
+
+    this.notificationService.publish(published);
+    return { startExpired: startIds.length, reviewsProcessed: reviewIds.length };
+  }
+
+  async resolveReviewEscalation(taskId, adminId, decision, note = '') {
+    const pendingNotifications = [];
+    await this.db.transaction(async (tx) => {
+      const admin = await this.#loadUser(adminId, tx);
+      allow(admin.can('resolveDisputes'), 'Only administrators can resolve review escalations.');
+      if (!['release', 'refund'].includes(decision)) {
+        throw new ValidationError('Choose release or refund.');
+      }
+      const task = await this.taskRepo.findById(taskId, tx, { forUpdate: true });
+      if (!task) throw new NotFoundError('Task not found.');
+      if (task.status !== STATUS.SUBMITTED || !task.reviewEscalatedAt) {
+        throw new ValidationError('This task is not awaiting an administrator review decision.');
+      }
+      const [requester, provider] = await this.#loadTwoUsersLocked(task.requesterId, task.providerId, tx);
+      const at = nowIso();
+      const nextStatus = decision === 'release' ? STATUS.COMPLETED : STATUS.CANCELLED;
+      if (decision === 'release') {
+        requester.wallet.releaseTo(provider.wallet, task.reward);
+        await this.userRepo.updateWallet(requester.id, requester.wallet.toJSON(), tx);
+        await this.userRepo.updateWallet(provider.id, provider.wallet.toJSON(), tx);
+        await this.walletService.log(requester.id, 'spent', task.reward, task.id, `Admin review decision for "${task.title}"`, tx);
+        await this.walletService.log(provider.id, 'earned', task.reward, task.id, `Admin review decision for "${task.title}"`, tx);
+      } else {
+        requester.wallet.refund(task.reward);
+        await this.userRepo.updateWallet(requester.id, requester.wallet.toJSON(), tx);
+        await this.walletService.log(requester.id, 'refund', task.reward, task.id, `Admin review refund for "${task.title}"`, tx);
+      }
+      await this.taskRepo.updateStatus(task.id, nextStatus, `Admin ${decision} decision: ${(note || '').trim()}`, at, tx);
+      for (const participant of [requester, provider]) {
+        pendingNotifications.push(await this.notificationService.createInTx(
+          tx,
+          participant.id,
+          decision === 'release'
+            ? `Administrators released escrow for "${task.title}" to the provider.`
+            : `Administrators refunded escrow for "${task.title}" to the requester.`,
+          `/tasks/${task.id}`
+        ));
+      }
+    });
+    this.notificationService.publish(pendingNotifications);
+  }
+
   async cancelTask(taskId, actorId) {
     let notification;
     await this.db.transaction(async (tx) => {
@@ -348,7 +486,8 @@ export class EscrowService {
         assertTransition(task.status, STATUS.CANCELLED);
       }
 
-      const hasEscrow = task.status === STATUS.ASSIGNED || overdueInProgress;
+      const hasEscrow = task.escrowReserved &&
+        ([STATUS.OPEN, STATUS.ASSIGNED].includes(task.status) || overdueInProgress);
       if (hasEscrow) {
         const requester = await this.#loadUser(actorId, tx, { forUpdate: true });
         requester.wallet.refund(task.reward);
@@ -391,6 +530,9 @@ export class EscrowService {
 
       const task = await this.taskRepo.findById(taskId, tx, { forUpdate: true });
       if (!task) throw new NotFoundError('Task not found.');
+      if (task.status !== STATUS.DISPUTED || !task.disputeReason) {
+        throw new ValidationError('Only an active dispute can be resolved as a dispute.');
+      }
 
       const nextStatus = decision === 'refund' ? STATUS.CANCELLED : STATUS.COMPLETED;
       assertTransition(task.status, nextStatus);

@@ -7,37 +7,48 @@ import { newId, nowIso } from '../db/database.js';
 const todayDate = () => new Date().toISOString().slice(0, 10);
 
 export class TaskService {
-  constructor(db, taskRepo, userRepo, messageRepo, notificationService, hub) {
+  constructor(db, taskRepo, userRepo, messageRepo, notificationService, hub, walletService) {
     this.db = db;
     this.taskRepo = taskRepo;
     this.userRepo = userRepo;
     this.messageRepo = messageRepo;
     this.notificationService = notificationService;
     this.hub = hub;
+    this.walletService = walletService;
   }
 
   async createTask(userId, data) {
     assertValid(validateTask(data));
-    const ownerRec = await this.userRepo.findById(userId);
-    if (!ownerRec || ownerRec.role !== 'user' || ownerRec.suspended) {
-      throw new UnauthorizedError('Your account cannot post tasks.');
-    }
-    if (!ownerRec.emailVerified) {
-      throw new UnauthorizedError('Verify your student email before posting a task.');
-    }
-
-    return this.taskRepo.create({
-      id: newId('t'),
-      requesterId: userId,
-      title: data.title.trim(),
-      description: data.description.trim(),
-      category: data.category,
-      deliverables: data.deliverables.trim(),
-      reward: Number(data.reward),
-      deadline: data.deadline,
-      status: STATUS.OPEN,
-      createdAt: nowIso(),
+    let task;
+    await this.db.transaction(async (tx) => {
+      const ownerRec = await this.userRepo.findById(userId, tx, { forUpdate: true });
+      if (!ownerRec || ownerRec.role !== 'user' || ownerRec.suspended) {
+        throw new UnauthorizedError('Your account cannot post tasks.');
+      }
+      if (!ownerRec.emailVerified) {
+        throw new UnauthorizedError('Verify your student email before posting a task.');
+      }
+      const owner = User.fromRecord(ownerRec);
+      owner.wallet.lock(Number(data.reward));
+      await this.userRepo.updateWallet(owner.id, owner.wallet.toJSON(), tx);
+      const taskData = {
+        id: newId('t'),
+        requesterId: userId,
+        title: data.title.trim(),
+        description: data.description.trim(),
+        category: data.category,
+        deliverables: data.deliverables.trim(),
+        acceptanceCriteria: data.acceptanceCriteria.trim(),
+        estimatedHours: Number(data.estimatedHours),
+        reward: Number(data.reward),
+        deadline: data.deadline,
+        status: STATUS.OPEN,
+        createdAt: nowIso(),
+      };
+      task = await this.taskRepo.create(taskData, tx);
+      await this.walletService.log(userId, 'locked', taskData.reward, taskData.id, `Escrow for "${taskData.title}"`, tx);
     });
+    return task;
   }
 
   async updateTask(taskId, actorId, data) {
@@ -52,6 +63,21 @@ export class TaskService {
       if (task.status !== STATUS.OPEN) {
         throw new ValidationError('Only open tasks can be edited.');
       }
+      const requester = User.fromRecord(await this.userRepo.findById(actorId, tx, { forUpdate: true }));
+      const rewardDelta = Number(data.reward) - task.reward;
+      if (!task.escrowReserved) {
+        requester.wallet.lock(Number(data.reward));
+        await this.walletService.log(actorId, 'locked', Number(data.reward), task.id, `Escrow for "${task.title}"`, tx);
+      } else if (rewardDelta > 0) {
+        requester.wallet.lock(rewardDelta);
+        await this.walletService.log(actorId, 'locked', rewardDelta, task.id, `Additional escrow for "${task.title}"`, tx);
+      } else if (rewardDelta < 0) {
+        requester.wallet.refund(-rewardDelta);
+        await this.walletService.log(actorId, 'refund', -rewardDelta, task.id, `Reward reduction for "${task.title}"`, tx);
+      }
+      if (!task.escrowReserved || rewardDelta !== 0) {
+        await this.userRepo.updateWallet(requester.id, requester.wallet.toJSON(), tx);
+      }
       updated = await this.taskRepo.updateOpenTask(
         taskId,
         {
@@ -59,6 +85,8 @@ export class TaskService {
           description: data.description.trim(),
           category: data.category,
           deliverables: data.deliverables.trim(),
+          acceptanceCriteria: data.acceptanceCriteria.trim(),
+          estimatedHours: Number(data.estimatedHours),
           reward: Number(data.reward),
           deadline: data.deadline,
         },

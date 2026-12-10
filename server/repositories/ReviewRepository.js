@@ -5,9 +5,10 @@ export class ReviewRepository extends BaseRepository {
     return {
       id: row.id,
       taskId: row.task_id,
-      providerId: row.provider_id,
       reviewerId: row.reviewer_id,
+      revieweeId: row.reviewee_id,
       reviewerName: row.reviewer_name || 'User',
+      revieweeName: row.reviewee_name || 'User',
       taskTitle: row.task_title || '',
       rating: Number(row.rating),
       comment: row.comment || '',
@@ -15,48 +16,61 @@ export class ReviewRepository extends BaseRepository {
     };
   }
 
-  async create({ id, taskId, providerId, reviewerId, rating, comment = '', createdAt }, tx) {
+  async create({ id, taskId, revieweeId, reviewerId, rating, comment = '', createdAt }, tx) {
     const c = this.client(tx);
     await c.query(
-      `INSERT INTO reviews (id, task_id, provider_id, reviewer_id, rating, comment, created_at)
+      `INSERT INTO task_reviews (id, task_id, reviewee_id, reviewer_id, rating, comment, created_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [id, taskId, providerId, reviewerId, rating, comment, createdAt]
+      [id, taskId, revieweeId, reviewerId, rating, comment, createdAt]
     );
+    if (reviewerId !== revieweeId) {
+      await c.query(
+        `INSERT INTO reviews (id, task_id, provider_id, reviewer_id, rating, comment, created_at)
+         SELECT $1, $2, t.provider_id, $3, $4, $5, $6
+         FROM tasks t
+         WHERE t.id = $2 AND t.requester_id = $3
+         ON CONFLICT (task_id) DO NOTHING`,
+        [id, taskId, reviewerId, rating, comment, createdAt]
+      );
+    }
     return this.findByTaskId(taskId, c);
   }
 
-  async listByProvider(providerId, tx) {
+  async listByProvider(revieweeId, tx) {
     const c = this.client(tx);
     const rows = await c.query(
-      `SELECT r.*, u.name AS reviewer_name, t.title AS task_title
-       FROM reviews r
-       JOIN users u ON u.id = r.reviewer_id
+      `SELECT r.*, reviewer.name AS reviewer_name, reviewee.name AS reviewee_name, t.title AS task_title
+       FROM task_reviews r
+       JOIN users reviewer ON reviewer.id = r.reviewer_id
+       JOIN users reviewee ON reviewee.id = r.reviewee_id
        JOIN tasks t ON t.id = r.task_id
-       WHERE r.provider_id = $1
+       WHERE r.reviewee_id = $1
        ORDER BY r.created_at DESC, r.id DESC`,
-      [providerId]
+      [revieweeId]
     );
     return rows.map((r) => this.#map(r));
   }
 
   async findByTaskId(taskId, tx) {
     const c = this.client(tx);
-    const row = await c.one(
-      `SELECT r.*, u.name AS reviewer_name, t.title AS task_title
-       FROM reviews r
-       JOIN users u ON u.id = r.reviewer_id
+    const rows = await c.query(
+      `SELECT r.*, reviewer.name AS reviewer_name, reviewee.name AS reviewee_name, t.title AS task_title
+       FROM task_reviews r
+       JOIN users reviewer ON reviewer.id = r.reviewer_id
+       JOIN users reviewee ON reviewee.id = r.reviewee_id
        JOIN tasks t ON t.id = r.task_id
-       WHERE r.task_id = $1`,
+       WHERE r.task_id = $1
+       ORDER BY r.created_at ASC`,
       [taskId]
     );
-    return row ? this.#map(row) : null;
+    return rows.map((row) => this.#map(row));
   }
 
-  async getRating(providerId, tx) {
+  async getRating(revieweeId, tx) {
     const c = this.client(tx);
     const row = await c.one(
-      'SELECT COUNT(*) AS count, AVG(rating) AS average FROM reviews WHERE provider_id = $1',
-      [providerId]
+      'SELECT COUNT(*) AS count, AVG(rating) AS average FROM task_reviews WHERE reviewee_id = $1',
+      [revieweeId]
     );
     const count = Number(row?.count || 0);
     if (!count) return { average: 0, count: 0 };

@@ -138,7 +138,7 @@ export function createTaskRoutes({ taskService, escrowService, reviewService, au
     '/:id/dispute',
     auth.authenticate,
     asyncRoute(async (req, res) => {
-      await escrowService.raiseDispute(req.params.id, req.user.id, req.body?.reason);
+      await escrowService.raiseDispute(req.params.id, req.user.id, req.body || {});
       const task = await taskService.getTask(req.params.id);
       res.json({ task });
     })
@@ -148,7 +148,7 @@ export function createTaskRoutes({ taskService, escrowService, reviewService, au
     '/:id/dispute/rebuttal',
     auth.authenticate,
     asyncRoute(async (req, res) => {
-      await escrowService.submitDisputeRebuttal(req.params.id, req.user.id, req.body?.rebuttal);
+      await escrowService.submitDisputeRebuttal(req.params.id, req.user.id, req.body || {});
       const task = await taskService.getTask(req.params.id);
       res.json({ task });
     })

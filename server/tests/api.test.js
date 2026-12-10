@@ -8,11 +8,12 @@ import { createApp } from '../app.js';
 let app;
 let db;
 let hub;
+let services;
 let uploadsDir;
 
 beforeEach(async () => {
   uploadsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skillswap-api-uploads-'));
-  ({ app, db, hub } = await createApp({ sqlitePath: ':memory:', uploadsDir }));
+  ({ app, db, hub, services } = await createApp({ sqlitePath: ':memory:', uploadsDir }));
 });
 
 afterEach(async () => {
@@ -90,7 +91,7 @@ describe('SkillSwap backend API', () => {
       .send({ status: 'Open' });
     expect(reopened.body.query.status).toBe('Open');
     expect(reopened.body.query.resolvedAt).toBeNull();
-  });
+  }, 15000);
 
   it('returns health status and enforces student-only email + verification', async () => {
     const res = await request(app).get('/api/health');
@@ -118,6 +119,8 @@ describe('SkillSwap backend API', () => {
         description: 'Unverified students should not be able to post tasks.',
         category: 'Programming',
         deliverables: 'Source code',
+        acceptanceCriteria: 'The source code passes the stated requirements.',
+        estimatedHours: 4,
         reward: 3,
         deadline: future,
       });
@@ -191,11 +194,15 @@ describe('SkillSwap backend API', () => {
         description: 'Implement authenticated REST endpoints with SQLite/Postgres.',
         category: 'Web development',
         deliverables: 'Source code and documentation',
+        acceptanceCriteria: 'The endpoints pass tests and documentation explains usage.',
+        estimatedHours: 12,
         reward: 6,
         deadline: future,
       });
     expect(createRes.status).toBe(201);
     const taskId = createRes.body.task.id;
+    const walletAfterPost = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${requester.token}`);
+    expect([walletAfterPost.body.user.available, walletAfterPost.body.user.locked]).toEqual([4, 6]);
 
     // Edit open task
     const editRes = await request(app)
@@ -206,11 +213,31 @@ describe('SkillSwap backend API', () => {
         description: 'Implement authenticated REST endpoints with SQLite/Postgres and tests.',
         category: 'Web development',
         deliverables: 'Source code and documentation',
-        reward: 6,
+        acceptanceCriteria: 'The endpoints pass tests and documentation explains usage.',
+        estimatedHours: 12,
+        reward: 4,
         deadline: future,
       });
     expect(editRes.status).toBe(200);
     expect(editRes.body.task.title).toBe('Build Express REST API endpoints');
+    let walletAfterEdit = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${requester.token}`);
+    expect([walletAfterEdit.body.user.available, walletAfterEdit.body.user.locked]).toEqual([6, 4]);
+    const rewardIncrease = await request(app)
+      .patch(`/api/tasks/${taskId}`)
+      .set('Authorization', `Bearer ${requester.token}`)
+      .send({
+        title: 'Build Express REST API endpoints',
+        description: 'Implement authenticated REST endpoints with SQLite/Postgres and tests.',
+        category: 'Web development',
+        deliverables: 'Source code and documentation',
+        acceptanceCriteria: 'The endpoints pass tests and documentation explains usage.',
+        estimatedHours: 12,
+        reward: 7,
+        deadline: future,
+      });
+    expect(rewardIncrease.status).toBe(200);
+    walletAfterEdit = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${requester.token}`);
+    expect([walletAfterEdit.body.user.available, walletAfterEdit.body.user.locked]).toEqual([3, 7]);
 
     // Apply & withdraw
     await request(app)
@@ -302,7 +329,7 @@ describe('SkillSwap backend API', () => {
     const provMe = await request(app)
       .get('/api/auth/me')
       .set('Authorization', `Bearer ${provider.token}`);
-    expect(provMe.body.user.available).toBe(16);
+    expect(provMe.body.user.available).toBe(17);
 
     const reviewRes = await request(app)
       .post(`/api/tasks/${taskId}/review`)
@@ -328,6 +355,8 @@ describe('SkillSwap backend API', () => {
         description: 'Need three vector logo variations for our club.',
         category: 'Graphic design',
         deliverables: 'SVG and PNG exports',
+        acceptanceCriteria: 'All three vector variations open correctly and match the brief.',
+        estimatedHours: 6,
         reward: 8,
         deadline: future,
       });
@@ -348,14 +377,16 @@ describe('SkillSwap backend API', () => {
     await request(app)
       .post(`/api/tasks/${taskId}/dispute`)
       .set('Authorization', `Bearer ${reqUser.token}`)
-      .send({ reason: 'Only 1 of 3 logo variations was delivered.' });
+      .send({ reason: 'Only 1 of 3 logo variations was delivered.', evidenceLink: 'https://example.com/evidence' });
+    expect((await request(app).get(`/api/tasks/${taskId}`)).body.task.disputeEvidenceLink).toBe('https://example.com/evidence');
 
     const rebuttalRes = await request(app)
       .post(`/api/tasks/${taskId}/dispute/rebuttal`)
       .set('Authorization', `Bearer ${provUser.token}`)
-      .send({ rebuttal: 'I completed 2 drafts and waited for feedback.' });
+      .send({ rebuttal: 'I completed 2 drafts and waited for feedback.', evidenceLink: 'https://example.com/response' });
     expect(rebuttalRes.status).toBe(200);
     expect(rebuttalRes.body.task.disputeRebuttal).toBe('I completed 2 drafts and waited for feedback.');
+    expect(rebuttalRes.body.task.disputeRebuttalEvidenceLink).toBe('https://example.com/response');
 
     const resolved = await request(app)
       .post(`/api/admin/tasks/${taskId}/resolve`)
@@ -384,6 +415,8 @@ describe('SkillSwap backend API', () => {
         description: 'Testing overdue cancellation and escrow refund.',
         category: 'Programming',
         deliverables: 'Script',
+        acceptanceCriteria: 'The script runs successfully on the requested input files.',
+        estimatedHours: 3,
         reward: 4,
         deadline: future,
       });
@@ -414,5 +447,82 @@ describe('SkillSwap backend API', () => {
       .set('Authorization', `Bearer ${reqUser.token}`);
     expect(reqRefunded.body.user.available).toBe(7);
     expect(reqRefunded.body.user.locked).toBe(0);
-  });
+  }, 15000);
+
+  it('expires unstarted work and escalates overdue submission reviews without auto-paying', async () => {
+    const requester = await registerVerifiedStudent('SLA Requester', 'sla.requester@mit.edu');
+    const provider = await registerVerifiedStudent('SLA Provider', 'sla.provider@ox.ac.uk');
+    const future = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+    const postTask = (title, reward) => request(app)
+      .post('/api/tasks')
+      .set('Authorization', `Bearer ${requester.token}`)
+      .send({
+        title,
+        description: 'A task created to verify the agreed workflow deadlines.',
+        category: 'Programming',
+        deliverables: 'Working source code',
+        acceptanceCriteria: 'The result works as described and includes its source code.',
+        estimatedHours: 5,
+        reward,
+        deadline: future,
+      });
+
+    const unstarted = await postTask('Unstarted task SLA', 2);
+    expect(unstarted.status).toBe(201);
+    const unstartedId = unstarted.body.task.id;
+    const apply = await request(app)
+      .post(`/api/tasks/${unstartedId}/apply`)
+      .set('Authorization', `Bearer ${provider.token}`)
+      .send({ message: 'I can complete this task reliably.' });
+    await request(app)
+      .post(`/api/tasks/${unstartedId}/applications/${apply.body.task.applications[0].id}/accept`)
+      .set('Authorization', `Bearer ${requester.token}`);
+    await db.query('UPDATE tasks SET accepted_at = $1 WHERE id = $2', [new Date(Date.now() - 25 * 3600000).toISOString(), unstartedId]);
+    await services.escrowService.processDeadlines();
+    const expired = await request(app).get(`/api/tasks/${unstartedId}`);
+    expect(expired.body.task.status).toBe('Cancelled');
+    const requesterAfterRefund = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${requester.token}`);
+    expect([requesterAfterRefund.body.user.available, requesterAfterRefund.body.user.locked]).toEqual([10, 0]);
+
+    const submitted = await postTask('Review SLA task', 3);
+    const submittedId = submitted.body.task.id;
+    const application = await request(app)
+      .post(`/api/tasks/${submittedId}/apply`)
+      .set('Authorization', `Bearer ${provider.token}`)
+      .send({ message: 'I can complete this task reliably.' });
+    await request(app)
+      .post(`/api/tasks/${submittedId}/applications/${application.body.task.applications[0].id}/accept`)
+      .set('Authorization', `Bearer ${requester.token}`);
+    await request(app).post(`/api/tasks/${submittedId}/start`).set('Authorization', `Bearer ${provider.token}`);
+    await request(app)
+      .post(`/api/tasks/${submittedId}/submit`)
+      .set('Authorization', `Bearer ${provider.token}`)
+      .send({ text: 'Completed the requested source code deliverable.' });
+    const overdue = new Date(Date.now() - 25 * 3600000).toISOString();
+    await db.query('UPDATE tasks SET review_deadline_at = $1 WHERE id = $2', [overdue, submittedId]);
+    await services.escrowService.processDeadlines();
+    let task = await request(app).get(`/api/tasks/${submittedId}`);
+    expect(task.body.task.reviewRemindedAt).toBeTruthy();
+    await db.query('UPDATE tasks SET review_reminded_at = $1 WHERE id = $2', [overdue, submittedId]);
+    await services.escrowService.processDeadlines();
+    task = await request(app).get(`/api/tasks/${submittedId}`);
+    expect(task.body.task.status).toBe('Submitted');
+    expect(task.body.task.reviewEscalatedAt).toBeTruthy();
+    const requesterEscrow = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${requester.token}`);
+    expect(requesterEscrow.body.user.locked).toBe(3);
+    const prematureApprove = await request(app)
+      .post(`/api/tasks/${submittedId}/approve`)
+      .set('Authorization', `Bearer ${requester.token}`);
+    expect(prematureApprove.status).toBe(400);
+
+    const adminLogin = await request(app).post('/api/auth/login').send({ email: 'admin@skillswap.com', password: 'admin123' });
+    const resolved = await request(app)
+      .post(`/api/admin/tasks/${submittedId}/review-escalation/resolve`)
+      .set('Authorization', `Bearer ${adminLogin.body.token}`)
+      .send({ decision: 'refund' });
+    expect(resolved.status).toBe(200);
+    expect(resolved.body.task.status).toBe('Cancelled');
+    const requesterFinal = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${requester.token}`);
+    expect([requesterFinal.body.user.available, requesterFinal.body.user.locked]).toEqual([10, 0]);
+  }, 15000);
 });

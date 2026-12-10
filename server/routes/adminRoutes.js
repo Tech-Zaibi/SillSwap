@@ -72,5 +72,15 @@ export function createAdminRoutes({ adminService, escrowService, taskService, qu
     })
   );
 
+  router.post(
+    '/tasks/:id/review-escalation/resolve',
+    asyncRoute(async (req, res) => {
+      const { decision, note } = req.body || {};
+      await escrowService.resolveReviewEscalation(req.params.id, req.user.id, decision, note);
+      const task = await taskService.getTask(req.params.id);
+      res.json({ task });
+    })
+  );
+
   return router;
 }

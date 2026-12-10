@@ -13,7 +13,7 @@ export async function seedIfEmpty(db) {
   await db.transaction(async (tx) => {
     const users = [
       { id: 'u_admin', role: 'admin', name: 'Admin', email: 'admin@skillswap.com', passwordHash: adminHash, skills: [], bio: '', university: 'SkillSwap Administration', department: '', available: 0, locked: 0, age: 60 },
-      { id: 'u_ali', role: 'user', name: 'Ali Raza', email: 'ali@demo.com', passwordHash: memberHash, skills: ['Python', 'Django', 'SQL'], bio: 'Backend student who loves clean APIs.', university: 'NUST', department: 'Computer Science', available: 7, locked: 5, age: 30 },
+      { id: 'u_ali', role: 'user', name: 'Ali Raza', email: 'ali@demo.com', passwordHash: memberHash, skills: ['Python', 'Django', 'SQL'], bio: 'Backend student who loves clean APIs.', university: 'NUST', department: 'Computer Science', available: 5, locked: 5, age: 30 },
       { id: 'u_sara', role: 'user', name: 'Sara Khan', email: 'sara@demo.com', passwordHash: memberHash, skills: ['Figma', 'UI/UX', 'Branding'], bio: 'Designer building a portfolio.', university: 'FAST-NUCES', department: 'Software Engineering', available: 7, locked: 0, age: 30 },
       { id: 'u_hamza', role: 'user', name: 'Hamza Malik', email: 'hamza@demo.com', passwordHash: memberHash, skills: ['React', 'JavaScript', 'CSS'], bio: 'Frontend developer.', university: 'LUMS', department: 'Computer Science', available: 6, locked: 4, age: 30 },
       { id: 'u_ayesha', role: 'user', name: 'Ayesha Noor', email: 'ayesha@demo.com', passwordHash: memberHash, skills: ['Excel', 'Data analysis', 'Technical writing'], bio: 'Loves spreadsheets and clear docs.', university: 'IBA Karachi', department: 'Data Science', available: 13, locked: 0, age: 30 },
@@ -44,17 +44,22 @@ export async function seedIfEmpty(db) {
       reward,
       description: extra.description || `${title}. Please reply with your experience and how long you think it will take. Clear communication is appreciated.`,
       deliverables: extra.deliverables || 'Working files plus a short note explaining what you did.',
+      acceptanceCriteria: extra.acceptanceCriteria || 'The result matches the requested deliverables and is ready for requester review.',
+      estimatedHours: extra.estimatedHours || 8,
       deadline: day(extra.days ?? 7),
       status: extra.status || 'Open',
       revisionCount: extra.revisionCount || 0,
       revisionNote: extra.revisionNote || null,
       reviewed: Boolean(extra.reviewed),
+      acceptedAt: extra.acceptedAt || null,
+      startedAt: extra.startedAt || null,
+      reviewDeadlineAt: extra.reviewDeadlineAt || null,
       createdAt: ago(extra.age ?? 1),
       history: extra.history || [{ status: 'Open', note: 'Task posted', at: ago(extra.age ?? 1) }],
     });
 
     const tasks = [
-      baseTask('t_1', 'u_ali', 'Build a Figma prototype for a food delivery app', 'UI/UX design', 5, { days: 6 }),
+      baseTask('t_1', 'u_ali', 'Build a Figma prototype for a food delivery app', 'UI/UX design', 3, { days: 6 }),
       baseTask('t_2', 'u_sara', 'Fix a Python script that crashes on empty input', 'Programming', 3, { days: 3, age: 2 }),
       baseTask('t_3', 'u_hamza', 'Design a logo for a student society', 'Graphic design', 4, { days: 8, age: 0 }),
       baseTask('t_4', 'u_ayesha', 'Write SQL queries for a library database', 'Database', 4, { days: 5, age: 3 }),
@@ -62,10 +67,11 @@ export async function seedIfEmpty(db) {
       baseTask('t_6', 'u_zara', 'Clean and summarise a messy Excel sheet', 'Data and Excel', 2, { days: 4, age: 2 }),
       baseTask('t_7', 'u_ali', 'Proofread a 5-page project report', 'Writing and docs', 2, { days: 2, age: 0 }),
       baseTask('t_8', 'u_sara', 'Add form validation to a React sign-up page', 'Web development', 3, { days: 5, age: 4 }),
-      baseTask('t_9', 'u_hamza', 'Design a business card and poster', 'Graphic design', 5, { days: 9, age: 5 }),
+      baseTask('t_9', 'u_hamza', 'Design a business card and poster', 'Graphic design', 2, { days: 9, age: 5 }),
       baseTask('t_10', 'u_bilal', 'Explain and fix a Java NullPointerException', 'Programming', 2, { days: 3, age: 1 }),
       baseTask('t_11', 'u_ali', 'Create a Python script to rename 500 files', 'Programming', 5, {
         days: 4, age: 3, providerId: 'u_sara', status: 'In Progress',
+        acceptedAt: ago(2), startedAt: ago(1),
         history: [
           { status: 'Open', note: 'Task posted', at: ago(3) },
           { status: 'Assigned', note: '5 tokens locked in escrow', at: ago(2) },
@@ -74,6 +80,7 @@ export async function seedIfEmpty(db) {
       }),
       baseTask('t_12', 'u_hamza', 'Build a React component for a pricing table', 'Web development', 4, {
         days: 2, age: 4, providerId: 'u_bilal', status: 'Submitted',
+        acceptedAt: ago(3), startedAt: ago(2), reviewDeadlineAt: new Date(Date.now() + 0.8 * 86400000).toISOString(),
         history: [
           { status: 'Open', note: 'Task posted', at: ago(4) },
           { status: 'Assigned', note: '4 tokens locked in escrow', at: ago(3) },
@@ -95,9 +102,9 @@ export async function seedIfEmpty(db) {
 
     for (const t of tasks) {
       await tx.query(
-        `INSERT INTO tasks (id, requester_id, provider_id, title, description, category, deliverables, reward, deadline, status, revision_count, revision_note, reviewed, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
-        [t.id, t.requesterId, t.providerId, t.title, t.description, t.category, t.deliverables, t.reward, t.deadline, t.status, t.revisionCount, t.revisionNote, tx.bool(t.reviewed), t.createdAt]
+        `INSERT INTO tasks (id, requester_id, provider_id, title, description, category, deliverables, acceptance_criteria, estimated_hours, reward, deadline, status, accepted_at, started_at, review_deadline_at, revision_count, revision_note, reviewed, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
+        [t.id, t.requesterId, t.providerId, t.title, t.description, t.category, t.deliverables, t.acceptanceCriteria, t.estimatedHours, t.reward, t.deadline, t.status, t.acceptedAt, t.startedAt, t.reviewDeadlineAt, t.revisionCount, t.revisionNote, tx.bool(t.reviewed), t.createdAt]
       );
       for (const h of t.history) {
         await tx.query(
@@ -105,6 +112,13 @@ export async function seedIfEmpty(db) {
           [t.id, h.status, h.note, h.at]
         );
       }
+    }
+
+    for (const t of tasks.filter((task) => task.status === 'Open')) {
+      await tx.query(
+        'UPDATE wallets SET available = available - $1, locked = locked + $1 WHERE user_id = $2',
+        [t.reward, t.requesterId]
+      );
     }
 
     const apps = [
@@ -131,6 +145,9 @@ export async function seedIfEmpty(db) {
     );
 
     const txs = [
+      ...tasks.filter((task) => task.status === 'Open').map((task) => [
+        `tx_post_${task.id}`, task.requesterId, 'locked', task.reward, task.id, `Escrow for "${task.title}"`, task.createdAt,
+      ]),
       ['tx_1', 'u_ali', 'locked', 5, 't_11', 'Escrow for "Create a Python script to rename 500 files"', ago(2)],
       ['tx_2', 'u_hamza', 'locked', 4, 't_12', 'Escrow for "Build a React component for a pricing table"', ago(3)],
       ['tx_3', 'u_ayesha', 'earned', 3, 't_13', 'Completed "Convert survey results into charts"', ago(5)],
@@ -147,6 +164,10 @@ export async function seedIfEmpty(db) {
     await tx.query(
       'INSERT INTO reviews (id, task_id, provider_id, reviewer_id, rating, comment, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
       ['r_1', 't_13', 'u_ayesha', 'u_sara', 5, 'Fast, clear and exactly what I needed.', ago(4)]
+    );
+    await tx.query(
+      'INSERT INTO task_reviews (id, task_id, reviewer_id, reviewee_id, rating, comment, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+      ['r_1', 't_13', 'u_sara', 'u_ayesha', 5, 'Fast, clear and exactly what I needed.', ago(4)]
     );
 
     await tx.query(
