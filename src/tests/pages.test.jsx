@@ -4,8 +4,8 @@ import { MemoryRouter } from 'react-router-dom';
 import App from '../App.jsx';
 import { ToastProvider } from '../context/ToastContext.jsx';
 import { AuthProvider } from '../context/AuthContext.jsx';
-import { seedIfEmpty } from '../services/seed.js';
 import { loginAs, logout } from '../services/authService.js';
+import { startTestApiServer } from './testApiServer.js';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -20,7 +20,10 @@ async function renderAt(path, inspect) {
       </MemoryRouter>
     );
   });
-  await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+  const deadline = Date.now() + 2000;
+  do {
+    await act(async () => { await new Promise((r) => setTimeout(r, 15)); });
+  } while (el.textContent.includes('Loading...') && Date.now() < deadline);
   if (inspect) await act(async () => inspect(el));
   const text = el.textContent;
   await act(async () => root.unmount());
@@ -28,7 +31,16 @@ async function renderAt(path, inspect) {
   return text;
 }
 
-beforeEach(() => { localStorage.clear(); seedIfEmpty(); });
+let api;
+beforeEach(async () => {
+  logout();
+  api = await startTestApiServer();
+});
+
+afterEach(async () => {
+  logout();
+  await api?.close();
+});
 
 describe('pages render with demo data', () => {
   it('public pages', async () => {

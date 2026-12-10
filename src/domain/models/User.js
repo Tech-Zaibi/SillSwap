@@ -12,8 +12,11 @@ export class User {
     this.passwordHash = record.passwordHash;
     this.skills = record.skills || [];
     this.bio = record.bio || '';
+    this.university = record.university || '';
+    this.department = record.department || '';
     this.avatar = record.avatar || null;
     this.suspended = !!record.suspended;
+    this.emailVerified = record.emailVerified !== undefined ? Boolean(record.emailVerified) : true;
     this.createdAt = record.createdAt;
     this.#wallet = new Wallet(record.available || 0, record.locked || 0);
   }
@@ -26,10 +29,12 @@ export class User {
   getPermissions() { return ['browse', 'post', 'apply']; }
 
   can(permission) {
-    return !this.suspended && this.getPermissions().includes(permission);
+    if (this.suspended) return false;
+    if (!this.emailVerified && (permission === 'post' || permission === 'apply')) return false;
+    return this.getPermissions().includes(permission);
   }
 
-  // Turn the object back into plain data for localStorage.
+  // Turn the object back into plain data for persistence.
   toRecord() {
     return {
       id: this.id,
@@ -39,8 +44,11 @@ export class User {
       passwordHash: this.passwordHash,
       skills: this.skills,
       bio: this.bio,
+      university: this.university,
+      department: this.department,
       avatar: this.avatar,
       suspended: this.suspended,
+      emailVerified: this.emailVerified,
       createdAt: this.createdAt,
       ...this.#wallet.toJSON(),
     };
@@ -48,8 +56,18 @@ export class User {
 
   // Public info only (no email or password) for showing other people.
   toPublic() {
-    return { id: this.id, name: this.name, skills: this.skills, bio: this.bio, avatar: this.avatar, createdAt: this.createdAt, role: this.role };
-    }
+    return {
+      id: this.id,
+      name: this.name,
+      skills: this.skills,
+      bio: this.bio,
+      university: this.university,
+      department: this.department,
+      avatar: this.avatar,
+      createdAt: this.createdAt,
+      role: this.role,
+    };
+  }
 
   // Factory: picks the right class from stored data.
   static fromRecord(record) {

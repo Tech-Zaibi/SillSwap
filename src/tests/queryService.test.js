@@ -1,5 +1,4 @@
-import { UnauthorizedError } from '../domain/errors.js';
-import { loginAs } from '../services/authService.js';
+import { loginAs, logout } from '../services/authService.js';
 import { listNotifications } from '../services/notificationService.js';
 import {
   getOpenQueryCount,
@@ -8,7 +7,7 @@ import {
   reopenQuery,
   submitQuery,
 } from '../services/queryService.js';
-import { seedIfEmpty } from '../services/seed.js';
+import { startTestApiServer } from './testApiServer.js';
 
 const validQuery = {
   name: 'Guest User',
@@ -16,9 +15,16 @@ const validQuery = {
   problem: 'I need help signing into my account.',
 };
 
-beforeEach(() => {
-  localStorage.clear();
-  seedIfEmpty();
+let api;
+
+beforeEach(async () => {
+  logout();
+  api = await startTestApiServer();
+});
+
+afterEach(async () => {
+  logout();
+  await api?.close();
 });
 
 describe('query service', () => {
@@ -59,8 +65,8 @@ describe('query service', () => {
     const query = await submitQuery(validQuery);
     await loginAs('u_ali');
 
-    await expect(listQueries()).rejects.toThrow(UnauthorizedError);
-    await expect(markQueryResolved(query.id)).rejects.toThrow(UnauthorizedError);
+    await expect(listQueries()).rejects.toMatchObject({ name: 'UnauthorizedError' });
+    await expect(markQueryResolved(query.id)).rejects.toMatchObject({ name: 'UnauthorizedError' });
   });
 
   it('lets admins list, resolve, and reopen queries', async () => {
@@ -81,6 +87,7 @@ describe('query service', () => {
 
   it('notifies every admin when a query is submitted', async () => {
     const query = await submitQuery(validQuery);
+    await loginAs('u_admin');
     const notifications = await listNotifications('u_admin');
 
     expect(notifications[0]).toMatchObject({

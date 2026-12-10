@@ -3,11 +3,38 @@ import { ValidationError } from '../domain/errors.js';
 
 export const isEmail = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v || '');
 
+export const DEFAULT_STUDENT_DOMAINS = [
+  '.edu',
+  '.edu.pk',
+  '.ac.uk',
+  '.edu.au',
+  '.ac.in',
+  '.edu.cn',
+  '.edu.sg',
+  '.ac.nz',
+  '.edu.my',
+  '.edu.sa',
+  '.edu.tr',
+];
+
+export function isStudentEmail(email, allowed = DEFAULT_STUDENT_DOMAINS) {
+  if (!isEmail(email)) return false;
+  const domain = email.trim().toLowerCase().split('@')[1] || '';
+  return allowed.some((entry) => {
+    const clean = entry.trim().toLowerCase();
+    if (!clean) return false;
+    return clean.startsWith('.') ? domain.endsWith(clean) && domain.length > clean.length : domain === clean;
+  });
+}
+
 // Every validator returns an object of field -> message. Empty object = valid.
-export function validateRegister({ name, email, password }) {
+export function validateRegister({ name, email, password, studentOnly = true, allowedStudentDomains = DEFAULT_STUDENT_DOMAINS }) {
   const f = {};
   if (!name || name.trim().length < 2) f.name = 'Enter your full name.';
   if (!isEmail(email)) f.email = 'Enter a valid email address.';
+  else if (studentOnly && !isStudentEmail(email, allowedStudentDomains)) {
+    f.email = 'Use your university/student email address (e.g. .edu or .edu.pk).';
+  }
   if (!password || password.length < 6) f.password = 'Use at least 6 characters.';
   return f;
 }

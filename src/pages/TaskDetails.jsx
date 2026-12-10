@@ -3,18 +3,25 @@ import { Link, useParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import { useLoad } from '../hooks/useLoad.js';
-import { getTask, applyToTask } from '../services/taskService.js';
+import {
+  getTask,
+  applyToTask,
+  withdrawApplication,
+  updateTask,
+  getTaskMessages,
+  postTaskMessage,
+} from '../services/taskService.js';
 import * as escrow from '../services/escrowService.js';
 import { addReview, getReviewForTask } from '../services/reviewService.js';
 import { STATUS } from '../domain/taskStatus.js';
-import { MAX_REVISIONS } from '../domain/constants.js';
+import { CATEGORIES, MAX_REVISIONS } from '../domain/constants.js';
 import { formatDate, timeAgo, formatBytes } from '../utils/format.js';
 import { validateFiles } from '../utils/validators.js';
 import { errorMessage } from '../utils/messages.js';
 import { Token, StatusBadge, StarInput, StarDisplay } from '../components/Badges.jsx';
 import StatusTimeline from '../components/StatusTimeline.jsx';
 import { Field } from '../components/Field.jsx';
-import { ConfirmModal, TextModal } from '../components/Modal.jsx';
+import { Modal, ConfirmModal, TextModal } from '../components/Modal.jsx';
 import SubmissionFiles from '../components/SubmissionFiles.jsx';
 import Btn from '../components/ui/Btn.jsx';
 import { LoadingState, ErrorState } from '../components/ui/StateMessage.jsx';
@@ -24,10 +31,10 @@ const INPUT_CLASS = 'w-full rounded-xl border border-[#dce5e7] bg-[#fbfcfc] px-3
 
 export default function TaskDetails() {
   const { id } = useParams();
-  const { user, refresh } = useAuth();
+  const { user, tick, refresh } = useAuth();
   const toast = useToast();
-  const { data: task, loading, error, reload } = useLoad(() => getTask(id), [id]);
-  const { data: review, reload: reloadReview } = useLoad(() => getReviewForTask(id), [id]);
+  const { data: task, loading, error, reload } = useLoad(() => getTask(id), [id, tick]);
+  const { data: review, reload: reloadReview } = useLoad(() => getReviewForTask(id), [id, tick]);
 
   const [modal, setModal] = useState(null); // which popup is open
   const [busy, setBusy] = useState(false);
@@ -35,24 +42,41 @@ export default function TaskDetails() {
   const [work, setWork] = useState({ text: '', link: '', files: [], errors: {} });
   const fileInput = useRef(null);
   const [rev, setRev] = useState({ rating: 0, comment: '', error: '' });
+  const [chatText, setChatText] = useState('');
+  const [chatBusy, setChatBusy] = useState(false);
+
+  const canViewChat = Boolean(
+    task &&
+      task.providerId &&
+      (task.requesterId === user.id || task.providerId === user.id || user.role === 'admin')
+  );
+  const { data: messages, reload: reloadMessages } = useLoad(
+    () => (canViewChat ? getTaskMessages(id) : Promise.resolve([])),
+    [id, canViewChat, tick]
+  );
 
   if (loading && !task) return <LoadingState />;
   if (error) return <div className="mx-auto max-w-[1280px] px-4 py-8 sm:px-6 lg:px-8"><ErrorState error={error} /></div>;
 
+  const today = new Date().toISOString().slice(0, 10);
+  const isOverdue = task.deadline < today && ![STATUS.COMPLETED, STATUS.CANCELLED].includes(task.status);
   const isRequester = task.requesterId === user.id;
   const isProvider = task.providerId === user.id;
   const isAdmin = user.role === 'admin';
-  const canApply = user.role === 'user' && !isRequester && task.status === STATUS.OPEN;
+  const canApply = user.role === 'user' && !isRequester && task.status === STATUS.OPEN && !isOverdue;
   const myApplication = task.applications.find((a) => a.providerId === user.id);
+  const canCancel =
+    isRequester &&
+    ([STATUS.OPEN, STATUS.ASSIGNED].includes(task.status) || (task.status === STATUS.IN_PROGRESS && isOverdue));
 
   async function afterChange(message) {
     toast(message, 'success');
     await refresh(); // update balance + alerts in the navbar
     reload();
     reloadReview();
+    reloadMessages();
   }
 
-  // Runs an action, shows a toast, and shows errors in a friendly way.
   async function run(action, message) {
     setBusy(true);
     try {
@@ -92,7 +116,7 @@ export default function TaskDetails() {
       setBusy(false);
     }
   }
-  // Add picked files and reject a selection that exceeds the combined limits.
+
   function addFiles(e) {
     const input = e.currentTarget;
     const picked = [...input.files];
@@ -124,8 +148,28 @@ export default function TaskDetails() {
     }
   }
 
+  async function sendChat(e) {
+    e.preventDefault();
+    if (!chatText.trim()) return;
+    setChatBusy(true);
+    try {
+      await postTaskMessage(task.id, chatText);
+      setChatText('');
+      reloadMessages();
+    } catch (err) {
+      toast(err.fields?.text || errorMessage(err), 'error');
+    } finally {
+      setChatBusy(false);
+    }
+  }
+
   const pending = task.applications.filter((a) => a.status === 'pending');
   const notEnough = user.wallet.available < task.reward;
+  const canRebut =
+    task.status === STATUS.DISPUTED &&
+    (isRequester || isProvider) &&
+    user.id !== task.disputedBy &&
+    !task.disputeRebuttal;
 
   return (
     <div className="mx-auto w-full max-w-[1440px] px-4 py-7 sm:px-6 sm:py-10 lg:px-8">
@@ -134,6 +178,9 @@ export default function TaskDetails() {
           <div className="mb-3 flex flex-wrap items-center gap-2">
             <span className="rounded-full bg-[#eef5f3] px-3 py-1 text-xs font-semibold text-[#0a6b61]">{task.category}</span>
             <StatusBadge status={task.status} />
+            {isOverdue && (
+              <span className="rounded-full bg-[#fff0ec] px-3 py-1 text-xs font-bold text-[#b8402c]">Past deadline</span>
+            )}
           </div>
           <h1 className="mb-0 font-['Bricolage_Grotesque'] text-3xl font-extrabold tracking-tight text-[#19233b] sm:text-4xl">{task.title}</h1>
         </div>
@@ -170,7 +217,7 @@ export default function TaskDetails() {
               <Field label="Link to the files (optional)" id="link" hint="Google Drive, GitHub, Figma and similar.">
                 <input id="link" className={INPUT_CLASS} value={work.link} disabled={busy} onChange={(e) => setWork({ ...work, link: e.target.value })} />
               </Field>
-              <Field label="Attach files (optional)" error={work.errors.files} hint="Any file type. Up to 30 files, 25 MB each, and 100 MB total.">
+              <Field label="Attach files (optional)" error={work.errors.files} hint="Up to 30 files, 25 MB each, and 100 MB total.">
                 <div className="flex flex-wrap gap-3">
                   <Btn type="button" variant="ghost" size="sm" disabled={busy} onClick={() => fileInput.current.click()}>Add files</Btn>
                 </div>
@@ -217,10 +264,25 @@ export default function TaskDetails() {
           {task.status === STATUS.DISPUTED && (
             <section className={CARD_CLASS}>
               <h2 className="mb-3 font-['Bricolage_Grotesque'] text-xl font-bold text-[#19233b]">Dispute details</h2>
-              <p className="mb-5 whitespace-pre-wrap leading-6 text-[#475467]">{task.disputeReason}</p>
+              <p className="mb-1 text-xs font-bold uppercase tracking-wide text-[#8b554a]">Initial report</p>
+              <p className="mb-4 whitespace-pre-wrap leading-6 text-[#475467]">{task.disputeReason}</p>
+              {task.disputeRebuttal && (
+                <div className="mb-5 rounded-xl bg-[#f7f9f8] p-4">
+                  <p className="mb-1 text-xs font-bold uppercase tracking-wide text-[#0a6b61]">Response from other party</p>
+                  <p className="mb-0 whitespace-pre-wrap text-sm leading-6 text-[#344054]">{task.disputeRebuttal}</p>
+                </div>
+              )}
+              {canRebut && (
+                <div className="mb-4">
+                  <Btn variant="ghost" onClick={() => setModal('rebuttal')}>Submit your response</Btn>
+                </div>
+              )}
               {isAdmin && (
                 <div className="flex flex-wrap gap-3">
                   <Btn onClick={() => setModal('release')}>Release tokens to {task.providerName}</Btn>
+                  {task.reward >= 2 && (
+                    <Btn variant="ghost" onClick={() => setModal('split')}>Split 50/50</Btn>
+                  )}
                   <Btn variant="danger" onClick={() => setModal('refund')}>Refund {task.requesterName}</Btn>
                 </div>
               )}
@@ -240,12 +302,62 @@ export default function TaskDetails() {
               {pending.map((a) => (
                 <div key={a.id} className="border-t border-[#edf1f2] px-5 py-4 sm:px-6">
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <Link className="font-semibold text-[#0a6b61] no-underline hover:underline" to={`/users/${a.providerId}`}>{a.providerName}</Link>
-                    <Btn size="sm" disabled={busy} onClick={() => setModal({ accept: a })}>Accept</Btn>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Link className="font-semibold text-[#0a6b61] no-underline hover:underline" to={`/users/${a.providerId}`}>{a.providerName}</Link>
+                      {a.providerUniversity && (
+                        <span className="rounded-full bg-[#f1f5f6] px-2.5 py-0.5 text-xs font-medium text-[#475467]">{a.providerUniversity}</span>
+                      )}
+                      {a.providerReviewCount > 0 && (
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#667085]">
+                          ★ {a.providerRating} ({a.providerReviewCount})
+                        </span>
+                      )}
+                      <span className="text-xs text-[#7b8494]">{a.providerCompletedCount} completed</span>
+                    </div>
+                    <Btn size="sm" disabled={busy || isOverdue} onClick={() => setModal({ accept: a })}>Accept</Btn>
                   </div>
                   <p className="mb-0 mt-2 whitespace-pre-wrap text-sm leading-6 text-[#667085]">{a.message}</p>
                 </div>
               ))}
+            </section>
+          )}
+
+          {/* ---------- Task Chat ---------- */}
+          {canViewChat && (
+            <section className={CARD_CLASS}>
+              <h2 className="mb-3 font-['Bricolage_Grotesque'] text-xl font-bold text-[#19233b]">Task messages</h2>
+              <div className="mb-4 max-h-72 space-y-3 overflow-y-auto rounded-xl bg-[#f7f9f8] p-4">
+                {messages && messages.length > 0 ? (
+                  messages.map((m) => (
+                    <div
+                      key={m.id}
+                      className={`rounded-xl p-3 text-sm ${
+                        m.senderId === user.id ? 'ml-6 bg-[#dff2ec] text-[#19233b]' : 'mr-6 bg-white text-[#344054] shadow-xs'
+                      }`}
+                    >
+                      <div className="mb-1 flex items-center justify-between gap-2 text-xs text-[#667085]">
+                        <strong className="text-[#19233b]">{m.senderName}</strong>
+                        <span>{timeAgo(m.createdAt)}</span>
+                      </div>
+                      <p className="mb-0 whitespace-pre-wrap leading-5">{m.text}</p>
+                    </div>
+                  ))
+                ) : (
+                  <p className="mb-0 text-sm text-[#7b8494]">No messages yet. Coordinate deliverables or ask questions here.</p>
+                )}
+              </div>
+              <form onSubmit={sendChat} className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  className={`${INPUT_CLASS} min-w-[200px] flex-1`}
+                  placeholder="Write a message..."
+                  aria-label="Task message"
+                  value={chatText}
+                  disabled={chatBusy}
+                  onChange={(e) => setChatText(e.target.value)}
+                />
+                <Btn type="submit" size="sm" disabled={chatBusy || !chatText.trim()}>Send</Btn>
+              </form>
             </section>
           )}
 
@@ -277,7 +389,19 @@ export default function TaskDetails() {
               <Btn type="submit">Send application</Btn>
             </form>
           )}
-          {myApplication && task.status === STATUS.OPEN && <div className="rounded-xl border border-[#cce7e0] bg-[#eff8f5] px-4 py-3 text-sm text-[#0a6b61]">You applied. The requester will review your message.</div>}
+          {myApplication && task.status === STATUS.OPEN && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#cce7e0] bg-[#eff8f5] px-4 py-3 text-sm text-[#0a6b61]">
+              <span>You applied. The requester will review your message.</span>
+              <Btn
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => run(() => withdrawApplication(task.id), 'Application withdrawn.')}
+              >
+                Withdraw application
+              </Btn>
+            </div>
+          )}
           {myApplication && myApplication.status === 'rejected' && <div className="rounded-xl border border-[#d7e3fb] bg-[#eff4ff] px-4 py-3 text-sm text-[#405487]">Another applicant was chosen for this task.</div>}
 
           {/* ---------- History ---------- */}
@@ -321,15 +445,34 @@ export default function TaskDetails() {
               </div>
             </dl>
           </section>
-          {isRequester && [STATUS.OPEN, STATUS.ASSIGNED].includes(task.status) && (
+          {isRequester && task.status === STATUS.OPEN && (
+            <Btn variant="ghost" className="w-full rounded-xl" onClick={() => setModal('edit')}>
+              Edit task details
+            </Btn>
+          )}
+          {canCancel && (
             <Btn variant="ghost" className="w-full rounded-xl" onClick={() => setModal('cancel')}>
-              {task.status === STATUS.ASSIGNED ? 'Cancel task and refund tokens' : 'Cancel task'}
+              {task.status === STATUS.ASSIGNED
+                ? 'Cancel task and refund tokens'
+                : task.status === STATUS.IN_PROGRESS
+                  ? 'Cancel overdue task and refund tokens'
+                  : 'Cancel task'}
             </Btn>
           )}
         </aside>
       </div>
 
       {/* ---------- Popups ---------- */}
+      {modal === 'edit' && (
+        <EditTaskModal
+          task={task}
+          onSave={async (updated) => {
+            await updateTask(task.id, updated);
+            await afterChange('Task updated.');
+          }}
+          onClose={() => setModal(null)}
+        />
+      )}
       {modal?.accept && (
         <ConfirmModal
           title={`Accept ${modal.accept.providerName}?`}
@@ -344,12 +487,31 @@ export default function TaskDetails() {
           onConfirm={() => run(() => escrow.approveWork(task.id, user.id), 'Work approved. Tokens released.')} onClose={() => setModal(null)} />
       )}
       {modal === 'cancel' && (
-        <ConfirmModal danger title="Cancel this task?" message={task.status === STATUS.ASSIGNED ? 'Your locked tokens will be refunded and the provider will be told.' : 'The task will be closed and no longer appear in the task list.'} confirmLabel="Cancel task"
-          onConfirm={() => run(() => escrow.cancelTask(task.id, user.id), 'Task cancelled.')} onClose={() => setModal(null)} />
+        <ConfirmModal
+          danger
+          title="Cancel this task?"
+          message={
+            task.status === STATUS.OPEN
+              ? 'The task will be closed and no longer appear in the task list.'
+              : 'Your locked tokens will be refunded and the provider will be told.'
+          }
+          confirmLabel="Cancel task"
+          onConfirm={() => run(() => escrow.cancelTask(task.id, user.id), 'Task cancelled.')}
+          onClose={() => setModal(null)}
+        />
       )}
       {modal === 'release' && (
         <ConfirmModal title="Release tokens?" message={`${task.reward} tokens go to ${task.providerName} and the task is marked completed.`} confirmLabel="Release tokens"
           onConfirm={() => run(() => escrow.resolveDispute(task.id, user.id, 'release'), 'Dispute resolved.')} onClose={() => setModal(null)} />
+      )}
+      {modal === 'split' && (
+        <ConfirmModal
+          title="Split escrowed tokens 50/50?"
+          message={`${Math.floor(task.reward / 2)} tokens will go to ${task.providerName} and ${task.reward - Math.floor(task.reward / 2)} will be refunded to ${task.requesterName}.`}
+          confirmLabel="Split tokens"
+          onConfirm={() => run(() => escrow.resolveDispute(task.id, user.id, 'split', { providerShare: Math.floor(task.reward / 2) }), 'Dispute split resolved.')}
+          onClose={() => setModal(null)}
+        />
       )}
       {modal === 'refund' && (
         <ConfirmModal danger title="Refund the requester?" message={`${task.reward} tokens return to ${task.requesterName} and the task is cancelled.`} confirmLabel="Refund tokens"
@@ -367,6 +529,73 @@ export default function TaskDetails() {
           <p className="mb-4 text-sm text-[#667085]">The tokens stay locked until an administrator decides.</p>
         </TextModal>
       )}
+      {modal === 'rebuttal' && (
+        <TextModal title="Submit dispute response" label="Explain your side" confirmLabel="Submit response"
+          onSubmit={async (text) => { await escrow.submitDisputeRebuttal(task.id, text); await afterChange('Response submitted.'); }} onClose={() => setModal(null)}>
+          <p className="mb-4 text-sm text-[#667085]">An administrator will review both statements before deciding.</p>
+        </TextModal>
+      )}
     </div>
+  );
+}
+
+function EditTaskModal({ task, onSave, onClose }) {
+  const [form, setForm] = useState({
+    title: task.title,
+    category: task.category,
+    description: task.description,
+    deliverables: task.deliverables,
+    reward: task.reward,
+    deadline: task.deadline,
+  });
+  const [errors, setErrors] = useState({});
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e) {
+    e.preventDefault();
+    setBusy(true);
+    setErrors({});
+    try {
+      await onSave(form);
+      onClose();
+    } catch (err) {
+      if (err.fields) setErrors(err.fields);
+      else setErrors({ title: errorMessage(err) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title="Edit task details" onClose={onClose}>
+      <form onSubmit={submit} className="space-y-3" noValidate>
+        <Field label="Title" id="edit-title" error={errors.title}>
+          <input id="edit-title" className={INPUT_CLASS} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+        </Field>
+        <Field label="Category" id="edit-category" error={errors.category}>
+          <select id="edit-category" className={INPUT_CLASS} value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
+            {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
+        </Field>
+        <Field label="Description" id="edit-desc" error={errors.description}>
+          <textarea id="edit-desc" className={`${INPUT_CLASS} min-h-24`} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+        </Field>
+        <Field label="Deliverables" id="edit-deliv" error={errors.deliverables}>
+          <textarea id="edit-deliv" className={`${INPUT_CLASS} min-h-20`} value={form.deliverables} onChange={(e) => setForm({ ...form, deliverables: e.target.value })} />
+        </Field>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Reward (tokens)" id="edit-reward" error={errors.reward}>
+            <input id="edit-reward" type="number" min="1" max="100" className={INPUT_CLASS} value={form.reward} onChange={(e) => setForm({ ...form, reward: Number(e.target.value) })} />
+          </Field>
+          <Field label="Deadline" id="edit-deadline" error={errors.deadline}>
+            <input id="edit-deadline" type="date" className={INPUT_CLASS} value={form.deadline} onChange={(e) => setForm({ ...form, deadline: e.target.value })} />
+          </Field>
+        </div>
+        <div className="flex flex-wrap gap-3 pt-2">
+          <Btn type="submit" disabled={busy}>{busy ? 'Saving...' : 'Save changes'}</Btn>
+          <Btn type="button" variant="ghost" onClick={onClose}>Close</Btn>
+        </div>
+      </form>
+    </Modal>
   );
 }

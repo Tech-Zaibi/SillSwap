@@ -413,7 +413,7 @@ function Disputes() {
 
   async function decide() {
     try {
-      await resolveDispute(confirm.task.id, user.id, confirm.decision);
+      await resolveDispute(confirm.task.id, user.id, confirm.decision, confirm.extra);
       toast('Dispute resolved.', 'success');
       await refresh();
       reload();
@@ -459,14 +459,32 @@ function Disputes() {
               </div>
               <TokenChip amount={task.reward} />
             </div>
-            <div className="my-5 rounded-xl bg-[#fff8f5] p-4">
-              <p className="mb-1 text-xs font-bold uppercase tracking-wide text-[#8b554a]">Reason provided</p>
-              <p className="mb-0 text-sm leading-6 text-[#475467]">{task.disputeReason || 'No reason was provided.'}</p>
+            <div className="my-5 space-y-3 rounded-xl bg-[#fff8f5] p-4">
+              <div>
+                <p className="mb-1 text-xs font-bold uppercase tracking-wide text-[#8b554a]">Reason provided</p>
+                <p className="mb-0 text-sm leading-6 text-[#475467]">{task.disputeReason || 'No reason was provided.'}</p>
+              </div>
+              {task.disputeRebuttal && (
+                <div className="border-t border-[#f1d8d1] pt-3">
+                  <p className="mb-1 text-xs font-bold uppercase tracking-wide text-[#0a6b61]">Response from other party</p>
+                  <p className="mb-0 text-sm leading-6 text-[#344054]">{task.disputeRebuttal}</p>
+                </div>
+              )}
             </div>
             <div className="flex flex-wrap gap-3">
               <Btn size="sm" className="rounded-lg" onClick={() => setConfirm({ task, decision: 'release' })}>
                 Release to {task.providerName}
               </Btn>
+              {task.reward >= 2 && (
+                <Btn
+                  size="sm"
+                  variant="ghost"
+                  className="rounded-lg"
+                  onClick={() => setConfirm({ task, decision: 'split', extra: { providerShare: Math.floor(task.reward / 2) } })}
+                >
+                  Split 50/50
+                </Btn>
+              )}
               <Btn size="sm" variant="danger" className="rounded-lg" onClick={() => setConfirm({ task, decision: 'refund' })}>
                 Refund {task.requesterName}
               </Btn>
@@ -477,9 +495,25 @@ function Disputes() {
       {confirm && (
         <ConfirmDialog
           danger={confirm.decision === 'refund'}
-          title={confirm.decision === 'release' ? 'Release tokens to the provider?' : 'Refund the requester?'}
-          message={`${confirm.task.reward} tokens will ${confirm.decision === 'release' ? `go to ${confirm.task.providerName}` : `return to ${confirm.task.requesterName}`}.`}
-          confirmLabel={confirm.decision === 'release' ? 'Release tokens' : 'Refund tokens'}
+          title={
+            confirm.decision === 'release'
+              ? 'Release tokens to the provider?'
+              : confirm.decision === 'split'
+                ? 'Split escrowed tokens 50/50?'
+                : 'Refund the requester?'
+          }
+          message={
+            confirm.decision === 'split'
+              ? `${confirm.extra.providerShare} tokens will go to ${confirm.task.providerName} and ${confirm.task.reward - confirm.extra.providerShare} will return to ${confirm.task.requesterName}.`
+              : `${confirm.task.reward} tokens will ${confirm.decision === 'release' ? `go to ${confirm.task.providerName}` : `return to ${confirm.task.requesterName}`}.`
+          }
+          confirmLabel={
+            confirm.decision === 'release'
+              ? 'Release tokens'
+              : confirm.decision === 'split'
+                ? 'Split tokens'
+                : 'Refund tokens'
+          }
           onConfirm={decide}
           onClose={() => setConfirm(null)}
         />

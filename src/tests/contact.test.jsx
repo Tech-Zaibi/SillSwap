@@ -4,8 +4,8 @@ import { MemoryRouter } from 'react-router-dom';
 import App from '../App.jsx';
 import { AuthProvider } from '../context/AuthContext.jsx';
 import { ToastProvider } from '../context/ToastContext.jsx';
-import { loginAs } from '../services/authService.js';
-import { seedIfEmpty } from '../services/seed.js';
+import { loginAs, logout } from '../services/authService.js';
+import { startTestApiServer } from './testApiServer.js';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -41,9 +41,16 @@ function changeValue(element, value) {
   element.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
-beforeEach(() => {
-  localStorage.clear();
-  seedIfEmpty();
+let api;
+
+beforeEach(async () => {
+  logout();
+  api = await startTestApiServer();
+});
+
+afterEach(async () => {
+  logout();
+  await api?.close();
 });
 
 describe('Contact page', () => {
@@ -78,7 +85,10 @@ describe('Contact page', () => {
 
       await act(async () => {
         element.querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        const deadline = Date.now() + 2000;
+        while (!element.textContent.includes('Your message was sent.') && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
       });
 
       expect(element.textContent).toContain('Your message was sent. The admin will review it.');
@@ -93,6 +103,12 @@ describe('Contact page', () => {
     await loginAs('u_ali');
     const { element, cleanup } = await renderContact();
     try {
+      await act(async () => {
+        const deadline = Date.now() + 2000;
+        while (!element.querySelector('input[autocomplete="name"]').value && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+      });
       expect(element.querySelector('input[autocomplete="name"]').value).toBe('Ali Raza');
       expect(element.querySelector('input[autocomplete="email"]').value).toBe('ali@demo.com');
     } finally {
