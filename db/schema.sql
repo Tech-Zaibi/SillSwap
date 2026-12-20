@@ -359,6 +359,7 @@ ALTER TABLE contact_queries ADD COLUMN IF NOT EXISTS resolved_at TIMESTAMPTZ;
 -- ============================================================
 
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower_unique ON users(LOWER(email));
 CREATE INDEX IF NOT EXISTS idx_project_enrollments_user ON project_enrollments(user_id);
 CREATE INDEX IF NOT EXISTS idx_project_submissions_status ON project_submissions(status, peer_review_deadline);
 CREATE INDEX IF NOT EXISTS idx_peer_reviews_submission ON peer_reviews(submission_id);

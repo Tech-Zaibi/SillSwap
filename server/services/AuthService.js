@@ -54,8 +54,15 @@ export class AuthService {
   async register({ fullName, email, password, enrollmentId = '', batch = '', skills = [] }) {
     const fields = {};
     if (!fullName || String(fullName).trim().length < 2) fields.fullName = 'Enter your full name.';
-    if (!isBahriaStudentEmail(email, env.allowedEmailDomain)) {
+    const validStudentEmail = isBahriaStudentEmail(email, env.allowedEmailDomain);
+    if (!validStudentEmail) {
       fields.email = `Use your verified university email (@${env.allowedEmailDomain}).`;
+    } else {
+      const emailEnrollmentId = email.trim().split('@')[0];
+      const cleanEnrollmentId = String(enrollmentId).trim();
+      if (cleanEnrollmentId.toLowerCase() !== emailEnrollmentId.toLowerCase()) {
+        fields.enrollmentId = 'Enrollment ID must match the part of your university email before @.';
+      }
     }
     if (!password || String(password).length < 6) fields.password = 'Use at least 6 characters.';
     if (Object.keys(fields).length) throw new ValidationError('Please fix the highlighted fields.', fields);
@@ -71,25 +78,36 @@ export class AuthService {
     const otpCode = makeOtp();
     const otpExpiresAt = new Date(Date.now() + 24 * 3600 * 1000);
 
-    const userRow = await withTransaction(async (tx) => {
-      const { rows } = await tx.query(
-        `INSERT INTO users (full_name, email, password_hash, enrollment_id, batch, skills, email_verified, otp_code, otp_expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, FALSE, $7, $8)
-         RETURNING *`,
-        [fullName.trim(), cleanEmail, passwordHash, enrollmentId.trim(), batch.trim(), Array.isArray(skills) ? skills : [], otpCode, otpExpiresAt]
-      );
-      await tx.query(
-        `INSERT INTO user_streaks (user_id, current_streak, longest_streak, shield_count) VALUES ($1, 0, 0, 0)`,
-        [rows[0].id]
-      );
-      await this.notifications.create(tx, {
-        userId: rows[0].id,
-        title: 'Verify your Bahria email',
-        body: `Enter your 6-digit OTP to unlock your ${SIGNUP_GRANT_TOKENS} starter Skill Tokens.`,
-        link: '/dashboard',
-      });
-      return rows[0];
-    }, db);
+    let userRow;
+    try {
+      userRow = await withTransaction(async (tx) => {
+        const { rows } = await tx.query(
+          `INSERT INTO users (full_name, email, password_hash, enrollment_id, batch, skills, email_verified, otp_code, otp_expires_at)
+           VALUES ($1, $2, $3, $4, $5, $6, FALSE, $7, $8)
+           RETURNING *`,
+          [fullName.trim(), cleanEmail, passwordHash, enrollmentId.trim(), batch.trim(), Array.isArray(skills) ? skills : [], otpCode, otpExpiresAt]
+        );
+        await tx.query(
+          `INSERT INTO user_streaks (user_id, current_streak, longest_streak, shield_count) VALUES ($1, 0, 0, 0)`,
+          [rows[0].id]
+        );
+        await this.notifications.create(tx, {
+          userId: rows[0].id,
+          title: 'Verify your Bahria email',
+          body: `Enter your 6-digit OTP to unlock your ${SIGNUP_GRANT_TOKENS} starter Skill Tokens.`,
+          link: '/dashboard',
+        });
+        return rows[0];
+      }, db);
+    } catch (err) {
+      if (
+        err.code === '23505' &&
+        ['users_email_key', 'idx_users_email_lower_unique'].includes(err.constraint)
+      ) {
+        throw new ValidationError('An account with this email already exists.', { email: 'Email already registered.' });
+      }
+      throw err;
+    }
 
     const user = await this.#hydrateUser(db, userRow);
     const payload = { user: user.toSelfJSON(), token: this.signToken(user) };

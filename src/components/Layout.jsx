@@ -13,6 +13,7 @@ export default function Layout() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const displayName = user?.fullName?.trim() || user?.name?.trim() || 'User';
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -53,6 +54,16 @@ export default function Layout() {
             >
               {mobileMenuOpen ? 'Close' : 'Menu'}
             </button>
+            {user && (
+              <Link
+                to="/profile"
+                aria-label={`Your profile (${displayName})`}
+                title={displayName}
+                className="grid h-9 w-9 flex-none place-items-center rounded-full border border-white/30 bg-[#e6f5f1] text-sm font-bold text-[#0a6b61] no-underline shadow-sm transition hover:bg-white hover:ring-2 hover:ring-[#a9e3d8]"
+              >
+                {displayName.charAt(0).toUpperCase()}
+              </Link>
+            )}
           </div>
 
           <nav

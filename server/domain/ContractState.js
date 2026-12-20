@@ -37,7 +37,12 @@ export class OpenState extends ContractState {
 
 export class AssignedState extends ContractState {
   constructor() {
-    super(CONTRACT_STATUS.ASSIGNED, [CONTRACT_STATUS.IN_PROGRESS, CONTRACT_STATUS.CANCELLED, CONTRACT_STATUS.EXPIRED]);
+    super(CONTRACT_STATUS.ASSIGNED, [
+      CONTRACT_STATUS.IN_PROGRESS,
+      CONTRACT_STATUS.DISPUTED,
+      CONTRACT_STATUS.CANCELLED,
+      CONTRACT_STATUS.EXPIRED,
+    ]);
   }
 }
 
