@@ -1,19 +1,19 @@
 @import "tailwindcss";
 
 @theme {
-  --color-ink: #19233b;
-  --color-paper: #f5f7fa;
-  --color-brand: #0e8a7d;
-  --color-brand-dark: #0b6f65;
+  --color-ink: #18243a;
+  --color-paper: #f4f7fb;
+  --color-brand: #0d8378;
+  --color-brand-dark: #096b63;
   --color-gold: #e8a500;
   --color-coral: #c8442b;
-  --color-line: #dde2ea;
-  --color-muted: #5b667a;
+  --color-line: #e1e8f0;
+  --color-muted: #66748a;
 
   --font-sans: "Public Sans", ui-sans-serif, system-ui, sans-serif;
   --font-display: "Bricolage Grotesque", "Public Sans", sans-serif;
 
-  --radius-card: 0.625rem;
+  --radius-card: 1rem;
 }
 
 @layer base {
@@ -24,10 +24,14 @@
 
   body {
     @apply m-0 min-h-screen bg-paper font-sans text-base leading-[1.55] text-ink;
+    background-image:
+      radial-gradient(ellipse at 4% 0%, rgba(13, 131, 120, 0.055), transparent 34rem),
+      radial-gradient(ellipse at 96% 18%, rgba(232, 165, 0, 0.045), transparent 30rem);
+    background-attachment: fixed;
   }
 
   h1, h2, h3 {
-    @apply mb-2 font-display leading-[1.15] tracking-[-0.01em] text-ink;
+    @apply mb-2 font-display leading-[1.15] tracking-[-0.025em] text-ink;
   }
 
   a {
@@ -36,6 +40,11 @@
 
   :focus-visible {
     @apply outline-[3px] outline-gold outline-offset-2;
+  }
+
+  ::selection {
+    color: #fff;
+    background: #0d8378;
   }
 }
 
@@ -47,27 +56,27 @@
   }
 
   .ss-card {
-    @apply rounded-[var(--radius-card)] border border-line bg-white p-5 shadow-[0_8px_30px_rgba(25,35,59,0.05)];
+    @apply rounded-[var(--radius-card)] border border-line bg-white p-5 shadow-[0_10px_34px_rgba(24,36,58,0.06)];
   }
 
   .ss-input {
-    @apply w-full rounded-lg border border-line bg-white px-3.5 py-2.5 text-sm text-ink placeholder-[#8a94a6] outline-none transition focus:border-brand focus:ring-2 focus:ring-brand/20;
+    @apply w-full rounded-xl border border-line bg-white px-3.5 py-2.5 text-sm text-ink placeholder-[#8a94a6] outline-none transition focus:border-brand focus:ring-2 focus:ring-brand/20;
   }
 
   .ss-btn-primary {
-    @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg bg-brand px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-brand px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .ss-btn-emerald {
-    @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg bg-brand px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-brand px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .ss-btn-ghost {
-    @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-line bg-white px-4 py-2.5 text-sm font-semibold text-ink transition hover:border-brand hover:text-brand-dark disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-line bg-white px-4 py-2.5 text-sm font-semibold text-ink transition hover:border-brand hover:text-brand-dark disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .ss-btn-danger {
-    @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/15 px-4 py-2.5 text-sm font-semibold text-rose-300 transition hover:bg-rose-500/25 disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#a53524] bg-[#b8402c] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:border-[#8f2d20] hover:bg-[#9f3525] hover:shadow-md disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .ss-badge {
@@ -95,3 +104,153 @@ body .ss-nav [class~="text-sky-300"], body .ss-nav [class~="text-emerald-300"] {
 body .ss-nav [class~="bg-sky-500/15"] { background-color: rgba(255, 255, 255, 0.15) !important; }
 body [class~="bg-brand"][class~="text-white"], body [class*="bg-[#0e8a7d]"][class~="text-white"] { color: #fff !important; }
 body .ss-btn-primary, body .ss-btn-emerald, body .ss-btn-danger { color: #fff !important; }
+
+/* Shared visual polish across the Tailwind-built screens. */
+html {
+  scroll-padding-top: 5rem;
+  scrollbar-color: #b7c8d2 transparent;
+}
+
+body {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+button,
+a,
+input,
+select,
+textarea,
+[role="button"] {
+  transition:
+    color 180ms ease,
+    background-color 180ms ease,
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    transform 180ms ease;
+}
+
+button:not(:disabled):hover,
+[role="button"]:not([aria-disabled="true"]):hover {
+  transform: translateY(-1px);
+}
+
+button:not(:disabled):active,
+[role="button"]:not([aria-disabled="true"]):active {
+  transform: translateY(0);
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+a:not([class]) {
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 1px;
+}
+
+main .ss-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 1.5rem;
+  box-shadow: 0 24px 60px rgba(18, 54, 65, 0.16);
+}
+
+main .ss-hero::after {
+  position: absolute;
+  z-index: -1;
+  top: -11rem;
+  right: -7rem;
+  width: 28rem;
+  height: 28rem;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.11), transparent 68%);
+  content: "";
+  pointer-events: none;
+}
+
+.ss-card,
+main article[class*="rounded-"][class*="border"],
+main div[class*="rounded-"][class*="border"][class~="bg-white"] {
+  border-radius: 1rem;
+  box-shadow: 0 8px 26px rgba(24, 36, 58, 0.055);
+  transition:
+    transform 220ms ease,
+    border-color 220ms ease,
+    box-shadow 220ms ease;
+}
+
+.ss-card:hover,
+main article[class*="rounded-"][class*="border"]:hover,
+main div[class*="rounded-"][class*="border"][class~="bg-white"]:hover {
+  border-color: #cbd9e2;
+  box-shadow: 0 16px 36px rgba(24, 36, 58, 0.09);
+  transform: translateY(-2px);
+}
+
+main :is(input, select, textarea) {
+  border-radius: 0.75rem;
+  transition:
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    background-color 180ms ease;
+}
+
+main :is(input, select, textarea):not(:disabled):hover {
+  border-color: #b8c8d3;
+}
+
+main :is(input, select, textarea):focus {
+  box-shadow: 0 0 0 4px rgba(13, 131, 120, 0.12);
+}
+
+main table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+main th {
+  color: #66748a;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+}
+
+main tbody tr {
+  transition: background-color 160ms ease;
+}
+
+main tbody tr:hover {
+  background-color: rgba(13, 131, 120, 0.035);
+}
+
+main > * {
+  animation: page-enter 360ms ease both;
+}
+
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

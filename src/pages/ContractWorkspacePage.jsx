@@ -192,7 +192,7 @@ export default function ContractWorkspacePage() {
             </section>
           )}
 
-          {(isRequester || isProvider) && ['InProgress', 'Submitted'].includes(contract.status) && (
+          {(isRequester || isProvider) && ['Assigned', 'InProgress', 'Submitted'].includes(contract.status) && (
             <section className="ss-card space-y-2">
               <h3 className="text-sm font-bold text-rose-300">Raise Dispute</h3>
               <div className="flex gap-2">

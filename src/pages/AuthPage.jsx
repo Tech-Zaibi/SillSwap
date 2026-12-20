@@ -141,6 +141,7 @@ export default function AuthPage({ mode = 'login' }) {
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-300">Enrollment ID</label>
                   <input className="ss-input" value={form.enrollmentId} onChange={set('enrollmentId')} placeholder="02-131232-078" />
+                  {errors.enrollmentId && <p className="mt-1 text-xs text-rose-400">{errors.enrollmentId}</p>}
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-300">Batch</label>
