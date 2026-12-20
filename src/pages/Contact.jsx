@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
@@ -22,6 +22,15 @@ export default function Contact() {
   const [errors, setErrors] = useState({});
   const [requestError, setRequestError] = useState('');
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!user) return;
+    setForm((current) => ({
+      ...current,
+      name: current.name || user.name,
+      email: current.email || user.email,
+    }));
+  }, [user]);
 
   function setField(key, value) {
     setForm((current) => ({ ...current, [key]: value }));

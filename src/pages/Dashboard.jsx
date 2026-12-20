@@ -1,17 +1,26 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
+import { useToast } from '../context/ToastContext.jsx';
 import { useLoad } from '../hooks/useLoad.js';
 import { listMyTasks } from '../services/taskService.js';
 import { getWalletSummary } from '../services/tokenService.js';
 import { getRating } from '../services/reviewService.js';
 import { actionHint } from '../utils/taskActions.js';
+import { errorMessage } from '../utils/messages.js';
+import { SIGNUP_BONUS } from '../domain/constants.js';
 import TaskCard from '../components/TaskCard.jsx';
 import { StarDisplay } from '../components/Badges.jsx';
 import Icon from '../components/Icons.jsx';
+import Btn from '../components/ui/Btn.jsx';
 import { LoadingState, ErrorState, EmptyState } from '../components/ui/StateMessage.jsx';
 
 export default function Dashboard() {
-  const { user, tick } = useAuth();
+  const { user, tick, verifyEmail, resendVerification, devVerificationCode } = useAuth();
+  const toast = useToast();
+  const [code, setCode] = useState('');
+  const [verifying, setVerifying] = useState(false);
+  const [verifyError, setVerifyError] = useState('');
   const { data, loading, error } = useLoad(async () => ({
     my: await listMyTasks(user.id),
     summary: await getWalletSummary(user.id),
@@ -34,8 +43,66 @@ export default function Dashboard() {
     { label: 'Active tasks', value: active.length, icon: 'tasks', tone: 'bg-[#f1eafb] text-[#7046a0]', link: '/my-tasks' },
   ];
 
+  async function submitVerification(e) {
+    e.preventDefault();
+    setVerifying(true);
+    setVerifyError('');
+    try {
+      await verifyEmail(code);
+      setCode('');
+      toast(`Student email verified! ${SIGNUP_BONUS} tokens added to your wallet.`, 'success');
+    } catch (err) {
+      setVerifyError(err.fields?.code || errorMessage(err));
+    } finally {
+      setVerifying(false);
+    }
+  }
+
+  async function handleResend() {
+    try {
+      await resendVerification();
+      toast('A new verification code was generated.', 'success');
+    } catch (err) {
+      toast(errorMessage(err), 'error');
+    }
+  }
+
   return (
     <div className="mx-auto w-full max-w-[1440px] px-4 py-7 sm:px-6 sm:py-10 lg:px-8">
+      {!user.emailVerified && (
+        <section className="mb-7 rounded-2xl border border-[#f1dfb6] bg-[#fff9e9] p-5 text-[#755a1b] shadow-sm sm:p-6">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="max-w-2xl">
+              <p className="mb-1 text-xs font-bold uppercase tracking-[0.15em] text-[#936700]">Student verification required</p>
+              <h2 className="mb-1 font-['Bricolage_Grotesque'] text-xl font-bold text-[#614a16]">Verify {user.email}</h2>
+              <p className="mb-2 text-sm leading-6">
+                Enter your 6-digit verification code to unlock posting tasks, applying, and your {SIGNUP_BONUS} welcome Skill Tokens.
+              </p>
+              {devVerificationCode && (
+                <p className="mb-0 text-xs font-semibold text-[#936700]">
+                  Dev verification code: <code className="rounded bg-white/80 px-1.5 py-0.5 font-mono">{devVerificationCode}</code>
+                </p>
+              )}
+            </div>
+            <form onSubmit={submitVerification} className="flex flex-wrap items-start gap-2">
+              <div>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="6-digit code"
+                  aria-label="Verification code"
+                  className="w-36 rounded-xl border border-[#e3cc92] bg-white px-3 py-2 text-sm text-[#19233b] outline-none focus:border-[#0e8a7d]"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                />
+                {verifyError && <span className="mt-1 block text-xs font-medium text-[#b8402c]">{verifyError}</span>}
+              </div>
+              <Btn type="submit" size="sm" disabled={verifying} className="rounded-xl">{verifying ? 'Verifying...' : 'Verify email'}</Btn>
+              <Btn type="button" size="sm" variant="ghost" onClick={handleResend} className="rounded-xl">Resend code</Btn>
+            </form>
+          </div>
+        </section>
+      )}
       <section className="relative isolate mb-7 overflow-hidden rounded-3xl bg-[linear-gradient(115deg,#16263f_0%,#174d50_58%,#0e8a7d_100%)] px-6 py-7 text-white shadow-[0_18px_45px_rgba(17,57,68,0.16)] sm:px-9 sm:py-9">
         <div aria-hidden="true" className="absolute -right-16 -top-24 -z-10 h-72 w-72 rounded-full border-[38px] border-white/[0.06]" />
         <div aria-hidden="true" className="absolute -bottom-28 right-[26%] -z-10 h-56 w-56 rounded-full bg-[#e8a500]/10 blur-2xl" />

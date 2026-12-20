@@ -1,6 +1,10 @@
-import { getFile } from './fileStore.js';
+import { apiRequest } from './apiClient.js';
 
-// Used by the UI to download or preview a submitted file.
 export async function getFileBlob(id) {
-  return (await getFile(id)) || null;
+  try {
+    return await apiRequest(`/files/${encodeURIComponent(id)}`, { responseType: 'blob' });
+  } catch (err) {
+    if (err.name === 'NotFoundError') return null;
+    throw err;
+  }
 }

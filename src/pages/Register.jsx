@@ -14,7 +14,7 @@ export default function Register() {
   const { user, register } = useAuth();
   const navigate = useNavigate();
   const toast = useToast();
-  const [form, setForm] = useState({ name: '', email: '', password: '', skills: [] });
+  const [form, setForm] = useState({ name: '', email: '', password: '', university: '', department: '', skills: [] });
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
 
@@ -28,7 +28,12 @@ export default function Register() {
     setErrors({});
     try {
       const u = await register(form);
-      toast(`Account created. ${SIGNUP_BONUS} tokens were added to your wallet.`, 'success');
+      toast(
+        u.emailVerified
+          ? `Account created. ${SIGNUP_BONUS} tokens were added to your wallet.`
+          : `Account created. Verify your student email to unlock your ${SIGNUP_BONUS} tokens.`,
+        'success'
+      );
       navigate(u.getDashboardRoute(), { replace: true });
     } catch (err) {
       if (err.fields) setErrors(err.fields);
@@ -41,7 +46,7 @@ export default function Register() {
   return (
     <AuthLayout
       title="Create your account"
-      subtitle={`You get ${SIGNUP_BONUS} free Skill Tokens when you join.`}
+      subtitle={`For university students — verify your email to unlock ${SIGNUP_BONUS} free Skill Tokens.`}
       footer={
         <>
           Already registered?{' '}
@@ -61,10 +66,11 @@ export default function Register() {
           error={errors.name}
         />
         <TextField
-          label="Email"
+          label="Student email"
           type="email"
           icon={<MailIcon />}
           autoComplete="email"
+          hint="Use your university email (e.g. name@university.edu or .edu.pk)."
           value={form.email}
           onChange={set('email')}
           error={errors.email}
@@ -80,7 +86,21 @@ export default function Register() {
           error={errors.password}
         />
 
-        {/* Still the old Field + TagInput. We restyle these in a later phase. */}
+        <div className="grid gap-2.5 sm:grid-cols-2">
+          <TextField
+            label="University (optional)"
+            value={form.university}
+            onChange={set('university')}
+            placeholder="e.g. NUST, LUMS"
+          />
+          <TextField
+            label="Department (optional)"
+            value={form.department}
+            onChange={set('department')}
+            placeholder="e.g. Computer Science"
+          />
+        </div>
+
         <Field label="Your skills (optional)" id="skills" hint="For example: Python, Figma, SQL.">
           <TagInput
             id="skills"
