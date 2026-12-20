@@ -1,141 +1,108 @@
 # SkillSwap
 
-SkillSwap is a skill-based micro-freelancing platform. Members earn **Skill Tokens** by completing tasks and spend them to hire other members. Tokens are held in **escrow** until the requester approves the submitted work.
+SkillSwap is a project-based learning platform for Bahria University. Students build guided portfolio projects, improve through AI pre-audits and peer review, and earn verified badges and virtual Skill Tokens. A peer marketplace supports collaboration and help with project work.
 
-> **Project status:** This repository contains the complete frontend and a browser-based mock backend. There is no server yet; demo data and workflow changes are stored in the browser's `localStorage`.
+## Implemented Modules
 
-## Features
+- Campus identity, registration, JWT login, email-domain checks, OTP verification, and public profiles.
+- Mock-project tracks for Backend, Frontend, Database, and UI/UX.
+- GitHub repository extraction, AI pre-audit, peer review, appeals, and badge/token rewards.
+- Request and offer listings, effort-tier pricing, Mock Viva Arena, and pairwise anti-collusion cooldowns.
+- Atomic PostgreSQL escrow, revisions, mutual cancellation, disputes, auto-release, and token burns.
+- Contract-scoped audit chat using REST polling.
+- Double-entry token ledger and transaction history.
+- Streak tracking, streak shields, urgent flares, offer boosts, and portfolio showcases.
+- Administrator queues for disputes, AI appeals, peer-review flags, and user suspension.
+- Contact-query handling.
 
-### Members
+## Technology Stack
 
-- Register, sign in, update a profile, and browse member profiles.
-- Browse and filter open tasks, post tasks, and apply to tasks.
-- Manage posted tasks, applications, active work, and task history.
-- Start work, submit files or links, request revisions, approve delivery, or raise a dispute.
-- View available and escrowed tokens, transaction history, and notifications.
-- Rate completed work and leave reviews.
+- React 18, React Router 6, Vite 5, Tailwind CSS 4
+- Node.js, Express 5
+- PostgreSQL 16
+- JWT and bcrypt
+- Gemini or Groq AI adapters with a safe mock fallback
+- Vitest, jsdom, and Supertest
 
-### Administrators
+## Local Setup
 
-- View marketplace statistics and manage users.
-- Review tasks, disputes, and transactions.
-- Resolve disputes by releasing the escrowed tokens to the provider or refunding the requester.
+1. Install Node.js 20+, npm, and PostgreSQL 16 on your computer.
+2. In PowerShell, copy `.env.example` to `.env`:
 
-### Interface
+```bash
+Copy-Item .env.example .env
+```
 
-- Responsive member and administrator interfaces styled with **Tailwind CSS v4**.
-- Page transitions, task progress indicators, accessible form feedback, and notifications.
+3. Open `psql` as the PostgreSQL administrator (for example, from SQL Shell) and create the local application role and database:
 
-## Tech stack
+```sql
+CREATE ROLE skillswap WITH LOGIN PASSWORD 'skillswap_dev_password';
+CREATE DATABASE skillswap OWNER skillswap;
+```
 
-- React 18 and React Router 6
-- Vite 5
-- Tailwind CSS 4 with the Vite plugin
-- Browser `localStorage` mock services
-- Vitest and jsdom for automated tests
+The `.env.example` connection string is configured for this local role and database. If you choose a different password, update `DATABASE_URL` in `.env` to match.
 
-## Run locally
-
-Install Node.js and npm, then run:
+4. Install dependencies, initialize the database, and start the app:
 
 ```bash
 npm install
+npm run db:init
 npm run dev
 ```
 
-Vite prints the local development URL, usually <http://localhost:5173>.
+Open <http://localhost:5173>. The API runs at <http://localhost:3001>.
 
-Other useful commands:
-
-```bash
-npm test       # Run the automated tests
-npm run build  # Create a production build in dist/
-npm run preview # Preview the production build locally
-```
-
-## Demo accounts
-
-Demo accounts are seeded automatically on the first visit:
+## Demo Accounts
 
 | Role | Email | Password |
 |---|---|---|
-| Member | `ali@demo.com`, `sara@demo.com`, `hamza@demo.com`, `ayesha@demo.com`, `bilal@demo.com`, `zara@demo.com` | `password123` |
-| Admin | `admin@skillswap.com` | `admin123` |
+| Student | `02-131232-078@student.bahria.edu.pk` | `password123` |
+| Student | `02-131232-066@student.bahria.edu.pk` | `password123` |
+| Student | `02-131232-041@student.bahria.edu.pk` | `password123` |
+| Admin | `admin@student.bahria.edu.pk` | `admin123` |
 
-Use the **Switch user** menu in the navbar to move between demo accounts. To reset demo data, clear this site's local storage in your browser's developer tools and reload. SkillSwap stores its data under keys prefixed with `skillswap:`.
+The development OTP is exposed only for local demonstration and must be disabled in production.
 
-**Security note:** These credentials and the frontend's password encoding are for demonstration only. They are not suitable for real accounts or production use.
+## Commands
 
-## Try the task and escrow workflow
-
-1. Sign in as Ali and open **Build a Figma prototype for a food delivery app**.
-2. Accept Zara's application. The task reward moves from Ali's available balance into escrow.
-3. Switch to Zara, open the task, start work, and submit the result.
-4. Switch back to Ali, review the submission, approve it, and leave a review. The escrowed tokens are released to Zara.
-5. Switch to the admin account to review marketplace users, tasks, disputes, and transactions.
-
-An eligible task can also be disputed and resolved from the administrator interface.
-
-## Project structure
-
-```text
-src/
-  domain/             Business rules and models, independent of React
-    Wallet.js         Token balances and escrow accounting
-    models/User.js    User and Admin classes
-    taskStatus.js     Valid task-state transitions
-    errors.js         Domain and validation errors
-    constants.js      Categories and workflow limits
-  services/           Browser-backed mock backend
-    storage.js        localStorage wrapper and collections
-    authService.js    Registration, login, and profiles
-    taskService.js    Task creation, browsing, filtering, and applications
-    escrowService.js  Task lifecycle and escrow operations
-    tokenService.js   Wallet totals and transaction history
-    reviewService.js  Ratings and reviews
-    notificationService.js
-    adminService.js   Administrator data and actions
-    seed.js           Initial demo accounts and tasks
-  context/            Authentication and toast state
-  hooks/              Shared React hooks
-  components/         Reusable interface components
-    ui/               Shared form, button, dialog, and table components
-  pages/              Landing, member, and administrator screens
-  utils/              Validation, formatting, and helper functions
-  tests/              Unit and page-rendering tests
+```bash
+npm run dev        # Run Vite and Express concurrently
+npm test           # Run unit and API tests
+npm run build      # Create the production frontend bundle
+npm run db:schema  # Apply the PostgreSQL schema
+npm run db:seed    # Seed demo data
+npm run db:init    # Apply schema and seed data
+npm start          # Run the Express server
 ```
 
-Tailwind's theme and application-level animations are defined in `src/index.css`. The interface is composed with Tailwind utilities; business logic remains in the domain and service layers.
+## Production Build
 
-## Design and workflow rules
+Set `NODE_ENV=production`, `DATABASE_URL`, `JWT_SECRET`, and `CLIENT_ORIGIN`. Configure at least one AI provider or leave the mock adapter enabled as a fallback.
 
-- New accounts receive **10 Skill Tokens**.
-- Task rewards are locked only after the requester accepts an application.
-- Requesters can ask for up to **2 revision rounds** before raising a dispute.
-- Cancelling an assigned task refunds its escrow to the requester.
-- Administrators settle disputes by releasing the escrow or refunding the requester.
-- Tokens are virtual and have no cash value.
+```bash
+npm run db:init
+npm run build
+npm start
+```
 
-## Architecture concepts
+The Express server serves the built frontend and API from the configured port.
 
-| Concept | Example |
-|---|---|
-| Encapsulation | Private balance fields in `domain/Wallet.js` and the private wallet in `domain/models/User.js` |
-| Inheritance | `Admin` extends `User` in `domain/models/User.js` |
-| Polymorphism | `getDashboardRoute()` and `getPermissions()` are specialized by `Admin` |
-| Collections and iteration | Task filtering, dashboard lists, wallet history, and admin statistics |
-| Modular design | Pages call service modules; services own data access and domain operations |
-| Error handling | Domain errors, field validation, toast notifications, and `ErrorBoundary` |
-| Testing | Wallet, task-state, escrow-flow, and page-rendering tests in `src/tests/` |
+## Project Structure
 
-## Replacing the mock backend
+```text
+src/                 React UI and API client
+server/              Express API and domain/business services
+server/domain/       State machines, strategies, commands, and domain errors
+server/services/     Authentication, projects, marketplace, chat, AI, and admin services
+db/schema.sql        PostgreSQL schema
+db/seed.sql          Realistic demo data
+docs/                Project proposal, SRS, SDS, and diagrams
+```
 
-The current services read and write data in each browser's local storage. This lets one browser demonstrate the workflow, but it does not provide shared accounts, server-side authorization, or data shared between devices.
+## Security and Token Rules
 
-When adding a backend:
-
-1. Keep the service layer as the boundary between the UI and data access.
-2. Replace local storage operations in `src/services/` with requests to the API.
-3. Preserve service contracts where practical, updating callers only where asynchronous API behavior requires it.
-4. Implement server-side authentication and authorization, input validation, durable storage, and atomic escrow/transaction operations.
-5. Store real passwords using a secure password-hashing algorithm such as Argon2id or bcrypt; never rely on the demo frontend's encoding.
+- Skill Tokens are virtual and have no cash value.
+- Registration grants the configured starter balance.
+- Escrow is locked atomically and can only be released or refunded through the ledger.
+- Mock-project payouts are subject to one-time, cooldown, and token-ceiling checks.
+- Contract disputes require admin resolution or configured automated expiry behavior.

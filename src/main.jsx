@@ -5,10 +5,7 @@ import App from './App.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import { ToastProvider } from './context/ToastContext.jsx';
 import { AuthProvider } from './context/AuthContext.jsx';
-import { seedIfEmpty } from './services/seed.js';
 import './index.css';
-
-seedIfEmpty(); // fills demo users and tasks on the very first visit
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>

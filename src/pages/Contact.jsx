@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import { Query } from '../domain/models/Query.js';
-import { submitQuery } from '../services/queryService.js';
+import { api } from '../services/api.js';
 import { errorMessage } from '../utils/messages.js';
 import AuthLayout from '../components/ui/AuthLayout.jsx';
 import TextField from '../components/ui/TextField.jsx';
@@ -15,7 +15,7 @@ export default function Contact() {
   const toast = useToast();
   const problemId = useId();
   const [form, setForm] = useState({
-    name: user?.name || '',
+    name: user?.fullName || '',
     email: user?.email || '',
     problem: '',
   });
@@ -36,7 +36,7 @@ export default function Contact() {
 
     setBusy(true);
     try {
-      await submitQuery({ ...form, userId: user?.id || null });
+      await api('/queries', { method: 'POST', body: form });
       toast('Your message was sent. The admin will review it.', 'success');
       setForm((current) => ({ ...current, problem: '' }));
     } catch (err) {

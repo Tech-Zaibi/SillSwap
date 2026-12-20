@@ -1,26 +1,70 @@
-import { createContext, useCallback, useContext, useState } from 'react';
-import * as auth from '../services/authService.js';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { api, getToken, setToken } from '../services/api.js';
 
 const AuthContext = createContext(null);
 
-// Holds "who is logged in" for the whole app.
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(() => auth.getCurrentUser());
-  const [tick, setTick] = useState(0); // changes after each action so the navbar re-reads balance + notifications
+  const [user, setUser] = useState(null);
+  const [loading, setLoading] = useState(() => Boolean(getToken()));
+  const [devOtp, setDevOtp] = useState(null);
 
-  // Re-read the user from storage (balances may have changed).
   const refresh = useCallback(async () => {
-    setUser(auth.getCurrentUser());
-    setTick((t) => t + 1);
+    if (!getToken()) {
+      setUser(null);
+      return null;
+    }
+    try {
+      const data = await api('/auth/me');
+      setUser(data.user);
+      return data.user;
+    } catch {
+      setToken(null);
+      setUser(null);
+      return null;
+    }
   }, []);
 
-  const login = async (email, password) => { const u = await auth.login(email, password); setUser(u); return u; };
-  const register = async (data) => { const u = await auth.register(data); setUser(u); return u; };
-  const loginAs = async (id) => setUser(await auth.loginAs(id));
-  const logout = () => { auth.logout(); setUser(null); };
+  useEffect(() => {
+    refresh().finally(() => setLoading(false));
+  }, [refresh]);
+
+  const login = async (email, password) => {
+    const data = await api('/auth/login', { method: 'POST', body: { email, password } });
+    setToken(data.token);
+    setDevOtp(null);
+    setUser(data.user);
+    return data.user;
+  };
+
+  const register = async (payload) => {
+    const data = await api('/auth/register', { method: 'POST', body: payload });
+    setToken(data.token);
+    setDevOtp(data.devOtp || null);
+    setUser(data.user);
+    return data;
+  };
+
+  const verifyOtp = async (code) => {
+    const data = await api('/auth/verify-otp', { method: 'POST', body: { code } });
+    setDevOtp(null);
+    setUser(data.user);
+    return data.user;
+  };
+
+  const resendOtp = async () => {
+    const data = await api('/auth/resend-otp', { method: 'POST' });
+    if (data.devOtp) setDevOtp(data.devOtp);
+    return data;
+  };
+
+  const logout = () => {
+    setToken(null);
+    setDevOtp(null);
+    setUser(null);
+  };
 
   return (
-    <AuthContext.Provider value={{ user, tick, refresh, login, register, loginAs, logout }}>
+    <AuthContext.Provider value={{ user, loading, devOtp, refresh, login, register, verifyOtp, resendOtp, logout }}>
       {children}
     </AuthContext.Provider>
   );
