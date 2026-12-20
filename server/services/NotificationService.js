@@ -1,44 +1,47 @@
-import { newId, nowIso } from '../db/database.js';
+import { getPool } from '../db/pool.js';
 
 export class NotificationService {
-  constructor(notificationRepo, hub) {
-    this.notificationRepo = notificationRepo;
-    this.hub = hub;
+  constructor(pool = null) {
+    this.pool = pool;
   }
 
-  async createInTx(tx, userId, text, link = '/notifications') {
-    return this.notificationRepo.create(
-      { id: newId('n'), userId, text, link, createdAt: nowIso() },
-      tx
+  #db() {
+    return this.pool || getPool();
+  }
+
+  async create(tx, { userId, title, body, link = '/dashboard' }) {
+    const client = tx || this.#db();
+    await client.query(
+      `INSERT INTO notifications (user_id, title, body, link) VALUES ($1, $2, $3, $4)`,
+      [userId, title, body, link]
     );
   }
 
-  publish(notifications) {
-    const list = Array.isArray(notifications) ? notifications : [notifications];
-    for (const item of list) {
-      if (item) this.hub.push(item.userId, 'notification', item);
-    }
-  }
-
-  async notify(userId, text, link = '/notifications') {
-    const created = await this.createInTx(null, userId, text, link);
-    this.publish(created);
-    return created;
-  }
-
-  async list(userId) {
-    return this.notificationRepo.listByUser(userId);
+  async listForUser(userId) {
+    const { rows } = await this.#db().query(
+      `SELECT id, user_id, title, body, link, is_read, created_at
+       FROM notifications
+       WHERE user_id = $1
+       ORDER BY created_at DESC
+       LIMIT 50`,
+      [userId]
+    );
+    return rows;
   }
 
   async unreadCount(userId) {
-    return this.notificationRepo.unreadCount(userId);
+    const { rows } = await this.#db().query(
+      `SELECT COUNT(*)::int AS count FROM notifications WHERE user_id = $1 AND is_read = FALSE`,
+      [userId]
+    );
+    return rows[0]?.count || 0;
   }
 
-  async markRead(id, userId) {
-    await this.notificationRepo.markRead(id, userId);
+  async markRead(userId, id) {
+    await this.#db().query(`UPDATE notifications SET is_read = TRUE WHERE id = $1 AND user_id = $2`, [id, userId]);
   }
 
   async markAllRead(userId) {
-    await this.notificationRepo.markAllRead(userId);
+    await this.#db().query(`UPDATE notifications SET is_read = TRUE WHERE user_id = $1`, [userId]);
   }
 }

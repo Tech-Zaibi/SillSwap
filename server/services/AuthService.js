@@ -1,244 +1,244 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { User } from '../../src/domain/models/User.js';
-import { SIGNUP_BONUS } from '../../src/domain/constants.js';
-import { AuthError, NotFoundError, UnauthorizedError, ValidationError } from '../../src/domain/errors.js';
-import { validateRegister, assertValid } from '../../src/utils/validators.js';
 import { env } from '../config/env.js';
-import { newId, nowIso } from '../db/database.js';
+import { getPool, withTransaction } from '../db/pool.js';
+import { isBahriaStudentEmail, SIGNUP_GRANT_TOKENS } from '../domain/constants.js';
+import { User } from '../domain/User.js';
+import { AuthenticationError, NotFoundError, ValidationError } from '../domain/errors.js';
 
-export function sanitizeUserRecord(rec) {
-  if (!rec) return null;
-  const {
-    passwordHash: _pw,
-    verificationCode: _vc,
-    verificationExpiresAt: _ve,
-    ...safe
-  } = rec;
-  return safe;
-}
-
-function generateOtp() {
+function makeOtp() {
   return String(crypto.randomInt(100000, 1000000));
 }
 
 export class AuthService {
-  constructor(db, userRepo, walletService, notificationService) {
-    this.db = db;
-    this.userRepo = userRepo;
-    this.walletService = walletService;
-    this.notificationService = notificationService;
+  constructor({ pool = null, ledger, notifications }) {
+    this.pool = pool;
+    this.ledger = ledger;
+    this.notifications = notifications;
+  }
+
+  #db() {
+    return this.pool || getPool();
   }
 
   signToken(user) {
     return jwt.sign({ sub: user.id, role: user.role }, env.jwtSecret, { expiresIn: env.jwtExpiresIn });
   }
 
-  verifyToken(token) {
-    return jwt.verify(token, env.jwtSecret);
+  async #hydrateUser(client, row) {
+    if (!row) return null;
+    const [badgesRes, enrollmentsRes] = await Promise.all([
+      client.query(
+        `SELECT sb.id, sb.code, sb.name, sb.category, sb.icon, ub.awarded_at
+         FROM user_badges ub
+         JOIN skill_badges sb ON sb.id = ub.badge_id
+         WHERE ub.user_id = $1
+         ORDER BY ub.awarded_at DESC`,
+        [row.id]
+      ),
+      client.query(
+        `SELECT id, project_id AS "projectId", status, completed_milestones AS "completedMilestones", paid_out AS "paidOut", completed_at AS "completedAt"
+         FROM project_enrollments
+         WHERE user_id = $1`,
+        [row.id]
+      ),
+    ]);
+    return new User({
+      ...row,
+      badges: badgesRes.rows,
+      enrollments: enrollmentsRes.rows,
+    });
   }
 
-  async register({ name, email, password, skills = [], university = '', department = '' }) {
-    assertValid(
-      validateRegister({
-        name,
-        email,
-        password,
-        studentOnly: env.studentOnly,
-        allowedStudentDomains: env.allowedStudentDomains,
-      })
-    );
+  async register({ fullName, email, password, enrollmentId = '', batch = '', skills = [] }) {
+    const fields = {};
+    if (!fullName || String(fullName).trim().length < 2) fields.fullName = 'Enter your full name.';
+    if (!isBahriaStudentEmail(email, env.allowedEmailDomain)) {
+      fields.email = `Use your verified university email (@${env.allowedEmailDomain}).`;
+    }
+    if (!password || String(password).length < 6) fields.password = 'Use at least 6 characters.';
+    if (Object.keys(fields).length) throw new ValidationError('Please fix the highlighted fields.', fields);
+
     const cleanEmail = email.trim().toLowerCase();
-    const existing = await this.userRepo.findByEmail(cleanEmail);
-    if (existing) {
-      throw new ValidationError(undefined, { email: 'An account with this email already exists.' });
+    const db = this.#db();
+    const existing = await db.query('SELECT id FROM users WHERE LOWER(email) = $1', [cleanEmail]);
+    if (existing.rows[0]) {
+      throw new ValidationError('An account with this email already exists.', { email: 'Email already registered.' });
     }
 
-    const passwordHash = await bcrypt.hash(password, 10);
-    const verificationCode = generateOtp();
-    const verificationExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    const passwordHash = await bcrypt.hash(password, env.bcryptRounds);
+    const otpCode = makeOtp();
+    const otpExpiresAt = new Date(Date.now() + 24 * 3600 * 1000);
 
-    const domainUser = new User({
-      id: newId('u'),
-      name: name.trim(),
-      email: cleanEmail,
-      passwordHash,
-      skills: Array.isArray(skills) ? skills : [],
-      university: (university || '').trim(),
-      department: (department || '').trim(),
-      emailVerified: false,
-      createdAt: nowIso(),
-    });
-
-    let createdRecord;
-    let pendingNotification;
-    await this.db.transaction(async (tx) => {
-      createdRecord = await this.userRepo.create(
-        {
-          ...domainUser.toRecord(),
-          verificationCode,
-          verificationExpiresAt,
-        },
-        tx
+    const userRow = await withTransaction(async (tx) => {
+      const { rows } = await tx.query(
+        `INSERT INTO users (full_name, email, password_hash, enrollment_id, batch, skills, email_verified, otp_code, otp_expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, FALSE, $7, $8)
+         RETURNING *`,
+        [fullName.trim(), cleanEmail, passwordHash, enrollmentId.trim(), batch.trim(), Array.isArray(skills) ? skills : [], otpCode, otpExpiresAt]
       );
-      pendingNotification = await this.notificationService.createInTx(
-        tx,
-        createdRecord.id,
-        `Verify your student email to unlock posting, applying, and your ${SIGNUP_BONUS} welcome Skill Tokens.`,
-        '/dashboard'
+      await tx.query(
+        `INSERT INTO user_streaks (user_id, current_streak, longest_streak, shield_count) VALUES ($1, 0, 0, 0)`,
+        [rows[0].id]
       );
-    });
-    this.notificationService.publish(pendingNotification);
+      await this.notifications.create(tx, {
+        userId: rows[0].id,
+        title: 'Verify your Bahria email',
+        body: `Enter your 6-digit OTP to unlock your ${SIGNUP_GRANT_TOKENS} starter Skill Tokens.`,
+        link: '/dashboard',
+      });
+      return rows[0];
+    }, db);
 
-    const response = {
-      user: sanitizeUserRecord(createdRecord),
-      token: this.signToken(createdRecord),
-    };
-    if (env.nodeEnv !== 'production') {
-      response.devVerificationCode = verificationCode;
+    const user = await this.#hydrateUser(db, userRow);
+    const payload = { user: user.toSelfJSON(), token: this.signToken(user) };
+    if (env.devMockOtp) {
+      console.log(`[DEV_MOCK_OTP] ${cleanEmail} -> ${otpCode}`);
+      payload.devOtp = otpCode;
     }
-    return response;
+    return payload;
   }
 
-  async verifyEmail(userId, code) {
-    const cleanCode = String(code || '').trim();
-    if (!cleanCode) {
-      throw new ValidationError(undefined, { code: 'Enter the 6-digit verification code.' });
-    }
+  async verifyOtp(userId, code) {
+    const clean = String(code || '').trim();
+    if (!clean) throw new ValidationError('Enter your 6-digit OTP code.', { code: 'OTP code is required.' });
 
-    let updatedRecord;
-    let welcomeNotification;
-
-    await this.db.transaction(async (tx) => {
-      const rec = await this.userRepo.findById(userId, tx, { forUpdate: true });
-      if (!rec) throw new NotFoundError('User not found.');
-      if (rec.emailVerified) {
-        updatedRecord = rec;
-        return;
+    const db = this.#db();
+    await withTransaction(async (tx) => {
+      const { rows } = await tx.query('SELECT * FROM users WHERE id = $1 FOR UPDATE', [userId]);
+      const u = rows[0];
+      if (!u) throw new NotFoundError('Account not found.');
+      if (u.email_verified) return;
+      if (!u.otp_code || u.otp_code !== clean) {
+        throw new ValidationError('Incorrect OTP code.', { code: 'The OTP code does not match.' });
       }
-      if (!rec.verificationCode || rec.verificationCode !== cleanCode) {
-        throw new ValidationError(undefined, { code: 'The verification code is incorrect.' });
-      }
-      if (rec.verificationExpiresAt && rec.verificationExpiresAt < nowIso()) {
-        throw new ValidationError(undefined, { code: 'This code has expired. Request a new one.' });
+      if (u.otp_expires_at && new Date(u.otp_expires_at) < new Date()) {
+        throw new ValidationError('OTP expired. Request a new code.', { code: 'Code expired.' });
       }
 
-      const domainUser = User.fromRecord(rec);
-      domainUser.wallet.deposit(SIGNUP_BONUS);
-      await this.userRepo.markEmailVerified(userId, tx);
-      await this.userRepo.updateWallet(userId, domainUser.wallet.toJSON(), tx);
-      await this.walletService.log(userId, 'bonus', SIGNUP_BONUS, null, 'Welcome bonus', tx);
-      welcomeNotification = await this.notificationService.createInTx(
-        tx,
+      await tx.query(
+        `UPDATE users SET email_verified = TRUE, otp_code = NULL, otp_expires_at = NULL WHERE id = $1`,
+        [userId]
+      );
+      await this.ledger.grantTokens(tx, {
         userId,
-        `Student email verified! We added ${SIGNUP_BONUS} Skill Tokens to your wallet.`,
-        '/wallet'
-      );
-      updatedRecord = await this.userRepo.findById(userId, tx);
-    });
+        amount: SIGNUP_GRANT_TOKENS,
+        description: 'Verified Bahria student starter grant',
+        referenceType: 'SIGNUP',
+        referenceId: userId,
+        idempotencyKey: `signup-grant:${userId}`,
+      });
+      await this.notifications.create(tx, {
+        userId,
+        title: 'Welcome to SkillSwap!',
+        body: `Your email is verified and ${SIGNUP_GRANT_TOKENS} Skill Tokens were added to your wallet.`,
+        link: '/dashboard',
+      });
+    }, db);
 
-    if (welcomeNotification) this.notificationService.publish(welcomeNotification);
-    return { user: sanitizeUserRecord(updatedRecord) };
+    const { rows } = await db.query('SELECT * FROM users WHERE id = $1', [userId]);
+    return (await this.#hydrateUser(db, rows[0])).toSelfJSON();
   }
 
-  async resendVerification(userId) {
-    const rec = await this.userRepo.findById(userId);
-    if (!rec) throw new NotFoundError('User not found.');
-    if (rec.emailVerified) {
-      return { ok: true, alreadyVerified: true };
+  async resendOtp(userId) {
+    const db = this.#db();
+    const otpCode = makeOtp();
+    const otpExpiresAt = new Date(Date.now() + 24 * 3600 * 1000);
+    const { rows } = await db.query(
+      `UPDATE users SET otp_code = $1, otp_expires_at = $2 WHERE id = $3 AND email_verified = FALSE RETURNING email`,
+      [otpCode, otpExpiresAt, userId]
+    );
+    if (!rows[0]) return { ok: true, alreadyVerified: true };
+    if (env.devMockOtp) {
+      console.log(`[DEV_MOCK_OTP] ${rows[0].email} -> ${otpCode}`);
+      return { ok: true, devOtp: otpCode };
     }
-    const code = generateOtp();
-    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
-    await this.userRepo.setVerificationCode(userId, code, expiresAt);
-    return {
-      ok: true,
-      ...(env.nodeEnv !== 'production' ? { devVerificationCode: code } : {}),
-    };
+    return { ok: true };
   }
 
   async login(email, password) {
-    const cleanEmail = (email || '').trim().toLowerCase();
-    const rec = await this.userRepo.findByEmail(cleanEmail);
-    if (!rec || !(await bcrypt.compare(password || '', rec.passwordHash))) {
-      throw new AuthError('Email or password is incorrect.');
+    const db = this.#db();
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const { rows } = await db.query('SELECT * FROM users WHERE LOWER(email) = $1', [cleanEmail]);
+    const row = rows[0];
+    if (!row || !(await bcrypt.compare(password || '', row.password_hash))) {
+      throw new AuthenticationError('Email or password is incorrect.');
     }
-    if (rec.suspended) {
-      throw new AuthError('This account is suspended. Contact an administrator.');
+    if (row.suspended) {
+      throw new AuthenticationError('Your account is suspended. Contact an administrator.');
     }
-    return { user: sanitizeUserRecord(rec), token: this.signToken(rec) };
+    const user = await this.#hydrateUser(db, row);
+    return { user: user.toSelfJSON(), token: this.signToken(user) };
   }
 
-  async loginAs(userId) {
-    if (!env.enableDemoLogin) {
-      throw new UnauthorizedError('Demo account switching is disabled.');
-    }
-    const rec = await this.userRepo.findById(userId);
-    if (!rec) throw new NotFoundError('User not found.');
-    return { user: sanitizeUserRecord(rec), token: this.signToken(rec) };
+  async getSelfProfile(userId) {
+    const db = this.#db();
+    const { rows } = await db.query('SELECT * FROM users WHERE id = $1', [userId]);
+    if (!rows[0]) throw new NotFoundError('User not found.');
+    const user = await this.#hydrateUser(db, rows[0]);
+    const streakRes = await db.query('SELECT * FROM user_streaks WHERE user_id = $1', [userId]);
+    return { ...user.toSelfJSON(), streak: streakRes.rows[0] || { current_streak: 0, longest_streak: 0, shield_count: 0 } };
   }
 
-  async getUser(id) {
-    const rec = await this.userRepo.findById(id);
-    if (!rec) throw new NotFoundError('That user does not exist.');
-    return sanitizeUserRecord(rec);
+  async getPublicProfile(userId) {
+    const db = this.#db();
+    const { rows } = await db.query('SELECT * FROM users WHERE id = $1', [userId]);
+    if (!rows[0]) throw new NotFoundError('User not found.');
+    const user = await this.#hydrateUser(db, rows[0]);
+    const [reviewsRes, ledgerRes] = await Promise.all([
+      db.query(
+        `SELECT r.id, r.rating, r.comment, r.created_at, u.full_name AS reviewer_name, u.enrollment_id AS reviewer_enrollment
+         FROM reviews r
+         JOIN users u ON u.id = r.reviewer_id
+         WHERE r.reviewee_id = $1
+         ORDER BY r.created_at DESC
+         LIMIT 20`,
+        [userId]
+      ),
+      db.query(
+        `SELECT entry_type, amount, description, created_at
+         FROM ledger_entries
+         WHERE user_id = $1
+         ORDER BY created_at DESC
+         LIMIT 20`,
+        [userId]
+      ),
+    ]);
+    const avg = reviewsRes.rows.length
+      ? Math.round((reviewsRes.rows.reduce((s, r) => s + r.rating, 0) / reviewsRes.rows.length) * 10) / 10
+      : 0;
+    return {
+      ...user.toPublicJSON(),
+      rating: { average: avg, count: reviewsRes.rows.length },
+      reviews: reviewsRes.rows,
+      publicLedger: ledgerRes.rows,
+    };
   }
 
-  async getPublicUser(id) {
-    const rec = await this.userRepo.findById(id);
-    if (!rec) throw new NotFoundError('That user does not exist.');
-    return User.fromRecord(rec).toPublic();
-  }
-
-  async listUsersForActor(actor) {
-    const all = await this.userRepo.listAll();
-    if (actor?.role === 'admin') {
-      return all.map(sanitizeUserRecord);
-    }
-    if (env.enableDemoLogin) {
-      return all.map((r) => User.fromRecord(r).toPublic());
-    }
-    throw new UnauthorizedError('Administrator access required.');
-  }
-
-  async updateProfile(userId, { name, bio = '', university, department, skills = [], avatar }) {
-    assertValid(!name || name.trim().length < 2 ? { name: 'Enter your full name.' } : {});
-    const existing = await this.userRepo.findById(userId);
-    if (!existing) throw new NotFoundError('User not found.');
-    const updated = await this.userRepo.updateProfile(userId, {
-      name: name.trim(),
-      bio: (bio || '').trim(),
-      university: university !== undefined ? String(university || '').trim() : existing.university,
-      department: department !== undefined ? String(department || '').trim() : existing.department,
-      skills: Array.isArray(skills) ? skills : existing.skills,
-      avatar,
-    });
-    return sanitizeUserRecord(updated);
-  }
-
-  async updateAvatarFile(userId, file, uploadsDir) {
-    if (!file) throw new ValidationError(undefined, { avatar: 'Choose an image file.' });
-    const existing = await this.userRepo.findById(userId);
-    if (!existing) throw new NotFoundError('User not found.');
-
-    const avatarUrl = `/api/files/avatars/${encodeURIComponent(file.filename)}`;
-    const updated = await this.userRepo.updateProfile(userId, {
-      name: existing.name,
-      bio: existing.bio,
-      university: existing.university,
-      department: existing.department,
-      skills: existing.skills,
-      avatar: avatarUrl,
-    });
-
-    if (existing.avatar && existing.avatar.startsWith('/api/files/avatars/')) {
-      const oldName = decodeURIComponent(existing.avatar.replace('/api/files/avatars/', ''));
-      const oldPath = path.join(uploadsDir, 'avatars', path.basename(oldName));
-      await fs.unlink(oldPath).catch(() => {});
-    }
-
-    return sanitizeUserRecord(updated);
+  async updateProfile(userId, { fullName, bio, skills, enrollmentId, batch, showcaseProjectIds }) {
+    const db = this.#db();
+    const { rows } = await db.query(
+      `UPDATE users
+       SET full_name = COALESCE($1, full_name),
+           bio = COALESCE($2, bio),
+           skills = COALESCE($3, skills),
+           enrollment_id = COALESCE($4, enrollment_id),
+           batch = COALESCE($5, batch),
+           showcase_project_ids = COALESCE($6, showcase_project_ids)
+       WHERE id = $7
+       RETURNING *`,
+      [
+        fullName ? fullName.trim() : null,
+        bio !== undefined ? String(bio).trim() : null,
+        Array.isArray(skills) ? skills : null,
+        enrollmentId !== undefined ? String(enrollmentId).trim() : null,
+        batch !== undefined ? String(batch).trim() : null,
+        Array.isArray(showcaseProjectIds) ? showcaseProjectIds : null,
+        userId,
+      ]
+    );
+    if (!rows[0]) throw new NotFoundError('User not found.');
+    return (await this.#hydrateUser(db, rows[0])).toSelfJSON();
   }
 }

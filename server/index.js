@@ -1,36 +1,38 @@
 import { env } from './config/env.js';
+import { getPool, closePool } from './db/pool.js';
+import { runSchema, runSeed } from './db/init.js';
 import { createApp } from './app.js';
 
-const { app, db, hub, services } = await createApp();
-const { escrowService } = services;
-
-const server = app.listen(env.port, () => {
-  console.log(`SkillSwap API listening on http://localhost:${env.port} (${db.dialect})`);
-});
-
-let processingDeadlines = false;
-async function processDeadlines() {
-  if (processingDeadlines) return;
-  processingDeadlines = true;
-  try {
-    await escrowService.processDeadlines();
-  } catch (error) {
-    console.error('Deadline processing failed:', error);
-  } finally {
-    processingDeadlines = false;
-  }
+const pool = getPool();
+await runSchema(pool);
+if (env.nodeEnv !== 'production') {
+  await runSeed(pool);
 }
 
-const deadlineTimer = setInterval(() => {
-  processDeadlines();
-}, 60_000);
-processDeadlines();
+const { app, services } = createApp({ pool });
+
+// Periodic background jobs: 48h AI fallback, overdue contract expiry, 48h auto-release
+const JOB_INTERVAL_MS = 60 * 1000;
+const timer = setInterval(async () => {
+  try {
+    await services.projectService.promoteExpiredPeerReviews();
+    await services.marketplaceService.expireOverdueContracts();
+    await services.marketplaceService.autoReleaseSubmittedContracts();
+    await services.gamificationService.updateWeeklyStreaks();
+  } catch (err) {
+    console.error('[Background Jobs]', err.message);
+  }
+}, JOB_INTERVAL_MS);
+timer.unref?.();
+
+const server = app.listen(env.port, () => {
+  console.log(`SkillSwap API listening on http://localhost:${env.port} (PostgreSQL)`);
+});
 
 async function shutdown() {
-  clearInterval(deadlineTimer);
-  hub.closeAll();
+  clearInterval(timer);
   server.close();
-  await db.close();
+  await closePool();
   process.exit(0);
 }
 

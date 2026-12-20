@@ -12,6 +12,11 @@ export default defineConfig({
       },
     },
   },
-  // jsdom gives tests a fake browser (so localStorage works in tests)
-  test: { environment: 'jsdom', globals: true },
+  test: {
+    environment: 'jsdom',
+    globals: true,
+    environmentOptions: {
+      jsdom: { url: 'http://localhost/' },
+    },
+  },
 });
